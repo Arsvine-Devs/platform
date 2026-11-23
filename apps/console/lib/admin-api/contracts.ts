@@ -35,6 +35,9 @@ export type BlogIndexData = {
 };
 
 export type BlogVariantData = {
+  id: string;
+  revision: number;
+  publishedRevision: number | null;
   slug: string;
   locale: BlogLocale;
   title: string;
@@ -48,7 +51,9 @@ export type BlogVariantData = {
   content: string;
 };
 
-export type BlogPublishInput = {
+export type BlogDraftInput = {
+  id?: string;
+  revision?: number;
   slug: string;
   date: string;
   tags: string[];
@@ -86,9 +91,4 @@ export type SessionData = {
   authAt: number;
   csrf: string;
   amr: 'oidc';
-  controlPlane?: {
-    id: string;
-    role: 'owner' | 'editor' | null;
-    scopes: string[];
-  };
 };

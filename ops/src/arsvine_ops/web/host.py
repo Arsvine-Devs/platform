@@ -5,6 +5,7 @@ import json
 import os
 import pwd
 import re
+import secrets
 import ssl
 import stat
 import subprocess
@@ -13,13 +14,20 @@ from pathlib import Path
 
 from .artifacts import runtime_archive
 from .registry import (
+    CADDY_METRICS_PORT,
     CONFIG,
+    ENVIRONMENTS,
     GATEWAY_STATE,
+    GRAFANA_PORT,
     LOCAL_SERVICES,
+    NODE_METRICS_PORT,
     ORIGIN_CA,
     ORIGIN_ONLY,
     ORIGIN_PORT,
+    PROMETHEUS_PORT,
     STATE,
+    TUNNEL_METRICS_PORT,
+    caddy_observed_config,
     caddyfile,
 )
 
@@ -31,8 +39,10 @@ GATEWAY = "ars-web-gateway"
 TUNNEL = "ars-web-tunnel"
 CONSOLE = "ars-web-console"
 OBSERVER = "ars-web-observe"
+METRICS = "ars-web-metrics"
+GRAFANA = "ars-web-grafana"
 FIREWALL = "arsvine_web"
-PUBLIC_ORIGIN_SITES = ("realm", "ripple", "console", "auth", "api", "content")
+PUBLIC_ORIGIN_SITES = ("realm", "ripple", "console", "auth", "content")
 
 
 def media_group(environment):
@@ -59,8 +69,50 @@ def run(*args, **options):
     return subprocess.run(args, check=True, **options)
 
 
+def ensure_release_authority(unit: str, *, controller_uid: int, controller_gid: int) -> None:
+    try:
+        run("/usr/bin/systemctl", "is-active", "--quiet", "polkit.service", timeout=10)
+    except subprocess.CalledProcessError:
+        # A fresh package install can load D-Bus policy before the polkitd user exists.
+        run("/usr/bin/systemctl", "reload", "dbus.service", timeout=25)
+        run("/usr/bin/systemctl", "start", "polkit.service", timeout=30)
+    # Only trusted callers can supply action details. Check a process running as the controller.
+    with subprocess.Popen(
+        ["/usr/bin/sleep", "15"], user=controller_uid, group=controller_gid, extra_groups=()
+    ) as subject:
+        try:
+            # proc stat field 22 is the start time. The command name may contain spaces.
+            attributes = Path(f"/proc/{subject.pid}/stat").read_text(encoding="ascii")
+            start = attributes.rsplit(")", 1)[1].split()[19]
+            run(
+                "/usr/bin/pkcheck",
+                "--action-id",
+                "org.freedesktop.systemd1.manage-units",
+                "--process",
+                f"{subject.pid},{start},{controller_uid}",
+                "--detail",
+                "unit",
+                unit,
+                "--detail",
+                "verb",
+                "restart",
+                timeout=10,
+            )
+        except subprocess.SubprocessError as error:
+            raise ValueError("Polkit did not authorize the Web release controller") from error
+        finally:
+            subject.terminate()
+
+
 def check_ports(sites):
-    owners = {ORIGIN_PORT: "arsvine-web-gateway.service"}
+    owners = {
+        ORIGIN_PORT: "arsvine-web-gateway.service",
+        CADDY_METRICS_PORT: "arsvine-web-gateway.service",
+        PROMETHEUS_PORT: "arsvine-web-prometheus.service",
+        NODE_METRICS_PORT: "arsvine-web-node-exporter.service",
+        GRAFANA_PORT: "arsvine-web-grafana.service",
+        TUNNEL_METRICS_PORT: "arsvine-web-tunnel.service",
+    }
     owners.update(
         (target.port, f"arsvine-web-{site.slot(environment)}.service")
         for site in sites.values()
@@ -108,6 +160,15 @@ def directory(path, mode, *, owner=0, group=0):
         raise ValueError(f"Unsafe runtime directory {path}")
     os.chown(path, owner, group)
     path.chmod(mode)
+
+
+def provision_media_roots() -> None:
+    root = STATE / "media"
+    directory(root, 0o711)
+    for environment in ENVIRONMENTS:
+        media = root / environment
+        directory(media, 0o711)
+        directory(media / "public", 0o2750, group=grp.getgrnam(media_group(environment)).gr_gid)
 
 
 def provision_access_log(path, *, owner, group):
@@ -175,6 +236,8 @@ def system_user(user):
 
 def firewall(sites, uid, *, origin_only=False):
     controller, gateway = uid(CONTROLLER), uid(GATEWAY)
+    metrics = uid(METRICS)
+    grafana = uid(GRAFANA)
     gateway_clients = {0, controller}
     if not origin_only:
         gateway_clients.add(uid(TUNNEL))
@@ -197,6 +260,8 @@ def firewall(sites, uid, *, origin_only=False):
         "    type filter hook output priority 5; policy accept;",
         "    ct state established,related accept",
         f"    fib daddr type local tcp dport {ORIGIN_PORT} meta skuid != {nft_set(gateway_clients)} reject",
+        f"    fib daddr type local tcp dport {PROMETHEUS_PORT} meta skuid != {nft_set({0, controller, grafana})} reject",
+        f"    fib daddr type local tcp dport {nft_set({NODE_METRICS_PORT, CADDY_METRICS_PORT, TUNNEL_METRICS_PORT})} meta skuid != {nft_set({0, metrics})} reject",
     ]
     for site in sites.values():
         for environment in site.targets:
@@ -236,7 +301,7 @@ def firewall(sites, uid, *, origin_only=False):
             "  }",
             "  chain local_input {",
             "    type filter hook input priority -5; policy accept;",
-            f'    iifname != "lo" tcp dport {nft_set({ORIGIN_PORT, *ports})} drop',
+            f'    iifname != "lo" tcp dport {nft_set({ORIGIN_PORT, PROMETHEUS_PORT, NODE_METRICS_PORT, CADDY_METRICS_PORT, GRAFANA_PORT, TUNNEL_METRICS_PORT, *ports})} drop',
             "  }",
             "}",
         )
@@ -306,6 +371,10 @@ def node_unit(site, environment):
         inaccessible.append("/run/arsvine-web")
     if site.media == "realm":
         account_groups.append(media_group(environment))
+    if site.id == "content":
+        account_groups.append(media_group(environment))
+        media = STATE / "media" / environment
+        extra.append(f"ReadWritePaths={media}/content-private {media}/public/content")
     if account_groups:
         extra.append("SupplementaryGroups=" + " ".join(account_groups))
     extra_options = "\n".join(extra)
@@ -358,8 +427,8 @@ Description=Arsvine Web workload budget
 [Slice]
 CPUWeight=70
 IOWeight=70
-MemoryHigh=45%
-MemoryMax=55%
+MemoryHigh=65%
+MemoryMax=80%
 TasksMax=450
 """,
         "arsvine-web-guard.service": f"""[Unit]
@@ -392,8 +461,8 @@ User={GATEWAY}
 SupplementaryGroups={media_group("production")} {media_group("preview")}
 Slice=arsvine-web.slice
 Type=notify
-ExecStart=/usr/bin/caddy run --config {CONFIG}/Caddyfile
-ExecReload=/usr/bin/caddy reload --address unix//run/arsvine-web-gateway/admin.sock --config {CONFIG}/Caddyfile
+ExecStart=/usr/bin/caddy run --config {CONFIG}/gateway.json
+ExecReload=/usr/bin/caddy reload --address unix//run/arsvine-web-gateway/admin.sock --config {CONFIG}/gateway.json
 RuntimeDirectory=arsvine-web-gateway
 RuntimeDirectoryMode=0700
 StateDirectory=arsvine-web-gateway
@@ -417,7 +486,7 @@ ConditionPathExists={ORIGIN_CA}
 User={TUNNEL}
 Slice=arsvine-web.slice
 LoadCredential=tunnel-token:{CONFIG}/credentials/tunnel-token
-ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file %d/tunnel-token
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:{TUNNEL_METRICS_PORT} run --token-file %d/tunnel-token
 MemoryMax=180M
 Restart=on-failure
 RestartSec=4
@@ -462,6 +531,300 @@ RestartSec=3
     return units
 
 
+def observation_config(*, origin_only: bool) -> str:
+    jobs = {
+        "host": NODE_METRICS_PORT,
+        "gateway": CADDY_METRICS_PORT,
+    }
+    if not origin_only:
+        jobs["tunnel"] = TUNNEL_METRICS_PORT
+    lines = ["global:", "  scrape_interval: 30s", "  scrape_timeout: 4s", "scrape_configs:"]
+    for name, port in jobs.items():
+        lines.extend(
+            (
+                f"  - job_name: {name}",
+                "    static_configs:",
+                f'      - targets: ["127.0.0.1:{port}"]',
+            )
+        )
+        if name == "gateway":
+            lines.extend(
+                (
+                    "    metric_relabel_configs:",
+                    "      - source_labels: [__name__, handler]",
+                    "        regex: 'caddy_http_(requests_total|request_duration_seconds_(bucket|count));vars'",
+                    "        action: keep",
+                )
+            )
+    return "\n".join(lines) + "\n"
+
+
+def observation_units():
+    private = (
+        "IPAddressDeny=any\nIPAddressAllow=localhost\nRestrictAddressFamilies=AF_UNIX AF_INET\n"
+    )
+    return {
+        "arsvine-observation.slice": """[Unit]
+Description=Arsvine observation workload
+
+[Slice]
+CPUWeight=30
+IOWeight=30
+MemoryHigh=420M
+MemoryMax=512M
+""",
+        "arsvine-web-node-exporter.service": f"""[Unit]
+Description=Arsvine host metrics
+
+[Service]
+DynamicUser=true
+Slice=arsvine-observation.slice
+ExecStart=/usr/bin/prometheus-node-exporter --web.listen-address=127.0.0.1:{NODE_METRICS_PORT} --collector.disable-defaults --collector.cpu --collector.meminfo --collector.filesystem --collector.loadavg
+SocketBindAllow=ipv4:tcp:{NODE_METRICS_PORT}
+SocketBindDeny=any
+MemoryMax=64M
+Restart=on-failure
+{private}{RESTRICTIONS}
+[Install]
+WantedBy=multi-user.target
+""",
+        "arsvine-web-prometheus.service": f"""[Unit]
+Description=Arsvine local metrics store
+Requires=arsvine-web-guard.service
+Wants=arsvine-web-node-exporter.service
+After=arsvine-web-guard.service arsvine-web-node-exporter.service
+
+[Service]
+User={METRICS}
+Slice=arsvine-observation.slice
+ExecStart=/usr/bin/prometheus --config.file={CONFIG}/prometheus.yml --web.listen-address=127.0.0.1:{PROMETHEUS_PORT} --storage.tsdb.path=/var/lib/arsvine-web-metrics --storage.tsdb.retention.time=14d --storage.tsdb.retention.size=512MB
+StateDirectory=arsvine-web-metrics
+StateDirectoryMode=0700
+SocketBindAllow=ipv4:tcp:{PROMETHEUS_PORT}
+SocketBindDeny=any
+MemoryMax=192M
+Restart=on-failure
+{private}{RESTRICTIONS}
+[Install]
+WantedBy=multi-user.target
+""",
+        "arsvine-web-grafana.service": f"""[Unit]
+Description=Arsvine Grafana
+Requires=arsvine-web-guard.service
+Wants=arsvine-web-prometheus.service
+After=arsvine-web-guard.service arsvine-web-prometheus.service
+
+[Service]
+User={GRAFANA}
+Slice=arsvine-observation.slice
+ExecStart=/usr/share/grafana/bin/grafana server --homepath=/usr/share/grafana --config={CONFIG}/grafana.ini cfg:default.paths.logs=/var/lib/arsvine-web-grafana/log
+LoadCredential=admin-password:{CONFIG}/credentials/grafana-admin-password
+StateDirectory=arsvine-web-grafana
+StateDirectoryMode=0700
+SocketBindAllow=ipv4:tcp:{GRAFANA_PORT}
+SocketBindDeny=any
+MemoryMax=256M
+Restart=on-failure
+{private}{RESTRICTIONS}
+[Install]
+WantedBy=multi-user.target
+""",
+    }
+
+
+def grafana_dashboard():
+    selector = 'job="gateway",handler="vars",host="$host"'
+    queries = (
+        (
+            "Host CPU",
+            "percent",
+            '100 * (1 - avg(rate(node_cpu_seconds_total{job="host",mode="idle"}[5m])))',
+        ),
+        (
+            "Host memory used",
+            "bytes",
+            'sum(node_memory_MemTotal_bytes{job="host"} - node_memory_MemAvailable_bytes{job="host"})',
+        ),
+        (
+            "Root disk used",
+            "bytes",
+            'sum(node_filesystem_size_bytes{job="host",mountpoint="/"} - node_filesystem_avail_bytes{job="host",mountpoint="/"})',
+        ),
+        ("Tunnel connections", "short", 'sum(cloudflared_tunnel_ha_connections{job="tunnel"})'),
+        ("Origin requests", "short", f"sum(increase(caddy_http_requests_total{{{selector}}}[5m]))"),
+        (
+            "Origin 5xx",
+            "short",
+            f'sum(increase(caddy_http_request_duration_seconds_count{{{selector},code=~"5.."}}[5m]))',
+        ),
+        (
+            "Origin p95 latency",
+            "s",
+            f"histogram_quantile(0.95, sum by(le) (rate(caddy_http_request_duration_seconds_bucket{{{selector}}}[5m])))",
+        ),
+    )
+    datasource = {"type": "prometheus", "uid": "arsvine-local"}
+    panels = [
+        {
+            "id": index + 1,
+            "type": "timeseries",
+            "title": label,
+            "datasource": datasource,
+            "gridPos": {"h": 8, "w": 12, "x": index % 2 * 12, "y": index // 2 * 8},
+            "fieldConfig": {
+                "defaults": {"unit": unit, "custom": {"spanNulls": False}},
+                "overrides": [],
+            },
+            "targets": [{"refId": "A", "expr": query}],
+        }
+        for index, (label, unit, query) in enumerate(queries)
+    ]
+    return {
+        "uid": "arsvine-web-overview",
+        "title": "Arsvine Web",
+        "schemaVersion": 39,
+        "time": {"from": "now-24h", "to": "now"},
+        "refresh": "1m",
+        "templating": {
+            "list": [
+                {
+                    "name": "host",
+                    "label": "Origin hostname",
+                    "type": "query",
+                    "datasource": datasource,
+                    "query": 'label_values(caddy_http_requests_total{job="gateway",handler="vars"},host)',
+                    "refresh": 1,
+                }
+            ]
+        },
+        "panels": panels,
+    }
+
+
+def provision_grafana():
+    password = CONFIG / "credentials/grafana-admin-password"
+    if not password.exists() and not password.is_symlink():
+        write(password, secrets.token_urlsafe(36) + "\n", mode=0o600)
+    attributes = password.lstat()
+    if (
+        not stat.S_ISREG(attributes.st_mode)
+        or attributes.st_uid != 0
+        or stat.S_IMODE(attributes.st_mode) != 0o600
+        or not attributes.st_size
+    ):
+        raise ValueError("Grafana administrator password requires a nonempty root-owned 0600 file")
+    provisioning = CONFIG / "grafana-provisioning"
+    dashboards = CONFIG / "grafana-dashboards"
+    directory(provisioning / "datasources", 0o755)
+    directory(provisioning / "dashboards", 0o755)
+    directory(dashboards, 0o755)
+    write(
+        CONFIG / "grafana.ini",
+        f"""[paths]
+data = /var/lib/arsvine-web-grafana
+logs = /var/lib/arsvine-web-grafana/log
+plugins = /var/lib/arsvine-web-grafana/plugins
+provisioning = {provisioning}
+
+[server]
+http_addr = 127.0.0.1
+http_port = {GRAFANA_PORT}
+root_url = http://127.0.0.1:{GRAFANA_PORT}/
+
+[security]
+admin_password = $__file{{/run/credentials/arsvine-web-grafana.service/admin-password}}
+cookie_samesite = lax
+allow_embedding = false
+
+[auth.anonymous]
+enabled = false
+
+[users]
+allow_sign_up = false
+allow_org_create = false
+
+[analytics]
+reporting_enabled = false
+check_for_updates = false
+check_for_plugin_updates = false
+
+[log]
+mode = console
+""",
+    )
+    write(
+        provisioning / "datasources/arsvine.yml",
+        json.dumps(
+            {
+                "apiVersion": 1,
+                "datasources": [
+                    {
+                        "name": "Arsvine Prometheus",
+                        "uid": "arsvine-local",
+                        "type": "prometheus",
+                        "access": "proxy",
+                        "url": f"http://127.0.0.1:{PROMETHEUS_PORT}",
+                        "isDefault": True,
+                        "editable": False,
+                    }
+                ],
+            }
+        )
+        + "\n",
+    )
+    write(
+        provisioning / "dashboards/arsvine.yml",
+        json.dumps(
+            {
+                "apiVersion": 1,
+                "providers": [
+                    {
+                        "name": "Arsvine Web",
+                        "type": "file",
+                        "allowUiUpdates": False,
+                        "options": {"path": str(dashboards)},
+                    }
+                ],
+            }
+        )
+        + "\n",
+    )
+    write(dashboards / "web.json", json.dumps(grafana_dashboard(), indent=2) + "\n")
+
+
+def install_observation(sites, *, collectors_only=False):
+    if not (CONFIG / "gateway.json").is_file():
+        raise ValueError("Install the Web gateway before enabling observation")
+    binaries = [
+        "/usr/bin/prometheus",
+        "/usr/bin/promtool",
+        "/usr/bin/prometheus-node-exporter",
+    ]
+    if not collectors_only:
+        binaries.append("/usr/share/grafana/bin/grafana")
+    for binary in binaries:
+        if not Path(binary).is_file():
+            raise ValueError(f"Install the required host dependency {binary}")
+    check_ports(sites)
+    metric_configuration = observation_config(origin_only=ORIGIN_ONLY.is_file())
+    with tempfile.NamedTemporaryFile(dir=CONFIG, mode="w", encoding="utf-8") as candidate:
+        candidate.write(metric_configuration)
+        candidate.flush()
+        run("/usr/bin/promtool", "check", "config", candidate.name)
+    write(CONFIG / "prometheus.yml", metric_configuration)
+    units = observation_units()
+    if collectors_only:
+        units.pop("arsvine-web-grafana.service")
+    else:
+        provision_grafana()
+    for name, content in units.items():
+        write(UNITS / name, content)
+    run("/usr/bin/systemctl", "daemon-reload")
+    services = [name for name in units if name.endswith(".service")]
+    run("/usr/bin/systemctl", "enable", *services)
+    run("/usr/bin/systemctl", "restart", *services)
+
+
 def install(sites, *, asset_hostname=None, origin_only=False):
     if origin_only and (UNITS / "arsvine-web-tunnel.service").exists():
         raise ValueError("Local-origin mode requires a host without an installed Web Tunnel")
@@ -474,7 +837,9 @@ def install(sites, *, asset_hostname=None, origin_only=False):
     if not origin_only:
         dependencies.append(Path("/usr/bin/cloudflared"))
     if any(site.runtime == "node" for site in sites.values()):
-        dependencies.extend((Path("/usr/bin/node"), Path("/etc/polkit-1/rules.d")))
+        dependencies.extend(
+            (Path("/usr/bin/node"), Path("/usr/bin/pkcheck"), Path("/etc/polkit-1/rules.d"))
+        )
     for path in dependencies:
         if not path.exists():
             raise ValueError(f"Install the required host dependency {path}")
@@ -492,6 +857,8 @@ def install(sites, *, asset_hostname=None, origin_only=False):
     check_ports(sites)
     controller = system_user(CONTROLLER)
     gateway = system_user(GATEWAY)
+    system_user(METRICS)
+    system_user(GRAFANA)
     if not origin_only:
         system_user(TUNNEL)
     for group in (CONSOLE, OBSERVER, media_group("production"), media_group("preview")):
@@ -520,12 +887,7 @@ def install(sites, *, asset_hostname=None, origin_only=False):
     directory(GATEWAY_STATE, 0o700, owner=gateway.pw_uid, group=gateway.pw_gid)
     directory(GATEWAY_STATE / "caddy", 0o700, owner=gateway.pw_uid, group=gateway.pw_gid)
     directory(STATE / "sites", 0o755)
-    for environment in ("production", "preview"):
-        directory(
-            STATE / "media" / environment / "public",
-            0o2750,
-            group=grp.getgrnam(media_group(environment)).gr_gid,
-        )
+    provision_media_roots()
     app_units = []
     for site in sites.values():
         directory(STATE / "sites" / site.id, 0o711)
@@ -555,6 +917,29 @@ def install(sites, *, asset_hostname=None, origin_only=False):
                     f"PORT={target.port}",
                 ]
                 runtime.extend(origin_environment(site, sites, environment))
+                if site.id == "content":
+                    media = STATE / "media" / environment
+                    private = media / "content-private"
+                    public = media / "public/content"
+                    gid = grp.getgrnam(media_group(environment)).gr_gid
+                    directory(private, 0o2700, owner=user.pw_uid, group=gid)
+                    directory(public, 0o2750, owner=user.pw_uid, group=gid)
+                    if private.stat().st_dev != public.stat().st_dev:
+                        raise ValueError(
+                            "Content staging and its public assets must share a filesystem"
+                        )
+                    runtime.extend(
+                        (f"CONTENT_ASSET_ROOT={private}", f"CONTENT_PUBLIC_ASSET_ROOT={public}")
+                    )
+                    realm = sites.get("realm")
+                    realm_target = realm.targets.get(environment) if realm is not None else None
+                    media_hostname = (
+                        asset_hostname
+                        if environment == "production" and asset_hostname
+                        else (realm_target.hostname if realm_target is not None else None)
+                    )
+                    if media_hostname:
+                        runtime.append(f"CONTENT_MEDIA_ORIGIN=https://{media_hostname}")
                 if site.media == "realm":
                     media = STATE / "media" / environment
                     directory(media / "private", 0o2750, group=user.pw_gid)
@@ -609,9 +994,27 @@ def install(sites, *, asset_hostname=None, origin_only=False):
     rules = firewall(sites, uid, origin_only=origin_only)
     apply_firewall(rules, validate=True)
     write(CONFIG / "origin.nft", rules)
-    contents = caddyfile(sites, asset_hostname=asset_hostname)
-    with tempfile.NamedTemporaryFile(dir=CONFIG, mode="w", encoding="utf-8") as candidate:
-        candidate.write(contents)
+    adapted = run(
+        "/usr/bin/caddy",
+        "adapt",
+        "--config",
+        "-",
+        "--adapter",
+        "caddyfile",
+        input=caddyfile(sites, asset_hostname=asset_hostname),
+        capture_output=True,
+        text=True,
+    )
+    gateway_config = (
+        json.dumps(
+            caddy_observed_config(json.loads(adapted.stdout), sites, asset_hostname), indent=2
+        )
+        + "\n"
+    )
+    with tempfile.NamedTemporaryFile(
+        dir=CONFIG, suffix=".json", mode="w", encoding="utf-8"
+    ) as candidate:
+        candidate.write(gateway_config)
         candidate.flush()
         os.fchown(candidate.fileno(), 0, gateway.pw_gid)
         os.fchmod(candidate.fileno(), 0o640)
@@ -625,11 +1028,13 @@ def install(sites, *, asset_hostname=None, origin_only=False):
             "validate",
             "--config",
             candidate.name,
-            "--adapter",
-            "caddyfile",
             env={"HOME": str(GATEWAY_STATE), "PATH": "/usr/bin:/usr/sbin"},
         )
-    write(CONFIG / "Caddyfile", contents)
+    write(CONFIG / "gateway.json", gateway_config)
+    if app_units:
+        ensure_release_authority(
+            app_units[0], controller_uid=controller.pw_uid, controller_gid=controller.pw_gid
+        )
     if origin_only:
         write(ORIGIN_ONLY, "Local archive bootstrap is enabled\n")
     else:

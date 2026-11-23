@@ -1,0 +1,18 @@
+[Unit]
+Description=Arsvine SSH connection guard
+After=systemd-modules-load.service nftables.service
+Before=fail2ban.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft --file /etc/arsvine-ssh/guard.nft
+ExecReload=/usr/sbin/nft --file /etc/arsvine-ssh/guard.nft
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

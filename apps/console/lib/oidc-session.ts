@@ -2,13 +2,27 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { readEnv } from '@arsvine/env';
 import { cookies } from 'next/headers';
 import type { NextRequest, NextResponse } from 'next/server';
-import { OIDC_SESSION_COOKIE, OIDC_SESSION_TTL_SECONDS, type OidcTokens } from './oidc';
+import {
+  OIDC_SESSION_COOKIE,
+  OIDC_SESSION_TTL_SECONDS,
+  refreshOidcTokens,
+  type OidcTokens,
+} from './oidc';
 import type { AuthenticatedSession } from './auth';
 import { getConsoleRedis } from './console-redis';
 
 type StoredOidcSession = OidcTokens & AuthenticatedSession & { authSource: 'oidc' };
 
-const localSessions = new Map<string, { value: string; expiresAt: number }>();
+type SessionRuntime = {
+  sessions: Map<string, { value: string; expiresAt: number }>;
+  refreshes: Map<string, Promise<StoredOidcSession | null>>;
+};
+
+const runtime = globalThis as typeof globalThis & { arsvineConsoleSessions?: SessionRuntime };
+const { sessions: localSessions, refreshes } = (runtime.arsvineConsoleSessions ??= {
+  sessions: new Map(),
+  refreshes: new Map(),
+});
 
 function key() {
   const secret = readEnv('SESSION_SECRET');
@@ -60,6 +74,16 @@ async function remove(id: string) {
   localSessions.delete(id);
 }
 
+async function replaceActive(id: string, session: StoredOidcSession) {
+  const value = encrypt(JSON.stringify(session));
+  const store = getConsoleRedis();
+  if (store) return (await store.set(`oidc:${id}`, value, 'KEEPTTL', 'XX')) === 'OK';
+  const current = localSessions.get(id);
+  if (!current || current.expiresAt <= Date.now()) return false;
+  localSessions.set(id, { ...current, value });
+  return true;
+}
+
 export async function createOidcSession(tokens: OidcTokens) {
   const id = randomBytes(32).toString('base64url');
   const session: StoredOidcSession = {
@@ -78,7 +102,7 @@ export async function createOidcSession(tokens: OidcTokens) {
   return { id, session };
 }
 
-async function getOidcSession(id: string | undefined): Promise<StoredOidcSession | null> {
+async function readSession(id: string | undefined): Promise<StoredOidcSession | null> {
   if (!id) return null;
   const value = await read(id);
   if (!value) return null;
@@ -95,8 +119,36 @@ async function getOidcSession(id: string | undefined): Promise<StoredOidcSession
   }
 }
 
+async function refreshSession(id: string): Promise<StoredOidcSession | null> {
+  const session = await readSession(id);
+  if (!session || session.expiresAt > Date.now() + 30_000) return session;
+  const updated = await refreshOidcTokens(session);
+  if (!updated) {
+    await remove(id);
+    return null;
+  }
+  const refreshed = { ...session, ...updated };
+  if (refreshed.exp <= Date.now() || !(await replaceActive(id, refreshed))) return null;
+  return refreshed;
+}
+
+async function getOidcSession(id: string | undefined): Promise<StoredOidcSession | null> {
+  const session = await readSession(id);
+  if (!id || !session || session.expiresAt > Date.now() + 30_000) return session;
+  let pending = refreshes.get(id);
+  if (!pending) {
+    pending = refreshSession(id).finally(() => refreshes.delete(id));
+    refreshes.set(id, pending);
+  }
+  return pending;
+}
+
 export async function deleteOidcSession(id: string | undefined) {
-  if (id) await remove(id);
+  if (!id) return null;
+  await refreshes.get(id)?.catch(() => null);
+  const session = await readSession(id);
+  await remove(id);
+  return session;
 }
 
 export function oidcSessionIdFromRequest(request: NextRequest) {

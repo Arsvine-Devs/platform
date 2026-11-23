@@ -1,7 +1,7 @@
 'use client';
 
 import { Archive, EyeOff, Globe, Pin, Shield } from 'lucide-react';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 type StatsStripProps = {
   total: number;
@@ -18,7 +18,6 @@ export default function StatsStrip({
   hiddenCount,
   pinnedCount,
 }: StatsStripProps) {
-  const { t } = useI18n();
   const items = [
     { icon: <Archive />, label: t('tweets.all'), value: total },
     { icon: <Globe />, label: t('tweets.public'), value: publicCount },

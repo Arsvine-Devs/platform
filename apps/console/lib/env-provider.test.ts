@@ -46,18 +46,18 @@ describe('@arsvine/env', () => {
     temporaryDirectories.push(directory);
     const repositoryRoot = path.resolve(process.cwd(), '..', '..');
     await mkdir(path.join(directory, 'config'), { recursive: true });
-    await mkdir(path.join(directory, 'apps/api/src'), { recursive: true });
+    await mkdir(path.join(directory, 'apps/content/src'), { recursive: true });
     await copyFile(
       path.join(repositoryRoot, 'config/env-contracts.json'),
       path.join(directory, 'config/env-contracts.json'),
     );
     await copyFile(
-      path.join(repositoryRoot, 'apps/api/.env.example'),
-      path.join(directory, 'apps/api/.env.example'),
+      path.join(repositoryRoot, 'apps/content/.env.example'),
+      path.join(directory, 'apps/content/.env.example'),
     );
     await copyFile(
-      path.join(repositoryRoot, 'apps/api/src/server.ts'),
-      path.join(directory, 'apps/api/src/server.ts'),
+      path.join(repositoryRoot, 'apps/content/src/index.ts'),
+      path.join(directory, 'apps/content/src/index.ts'),
     );
 
     const result = await execFileAsync(
@@ -68,7 +68,7 @@ describe('@arsvine/env', () => {
         '--key',
         'TEST_REGISTERED_URL',
         '--service',
-        'api',
+        'content',
         '--description',
         'Test registration',
         '--format',
@@ -80,9 +80,9 @@ describe('@arsvine/env', () => {
         '--example',
         'https://example.invalid',
         '--example-file',
-        'apps/api/.env.example',
+        'apps/content/.env.example',
         '--used-by',
-        'apps/api/src/server.ts',
+        'apps/content/src/index.ts',
       ],
       { cwd: directory },
     );
@@ -94,7 +94,7 @@ describe('@arsvine/env', () => {
         await readFile(path.join(directory, 'config/env-contracts.json'), 'utf8'),
       ).entries.at(-1).key,
     ).toBe('TEST_REGISTERED_URL');
-    expect(await readFile(path.join(directory, 'apps/api/.env.example'), 'utf8')).toContain(
+    expect(await readFile(path.join(directory, 'apps/content/.env.example'), 'utf8')).toContain(
       'TEST_REGISTERED_URL=https://example.invalid',
     );
   });

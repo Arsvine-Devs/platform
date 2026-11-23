@@ -1,12 +1,12 @@
-# Core DB
+# Content PostgreSQL
 
-[返回仓库地图](../../INDEX.md) · [数据库 migration](../../migrations/README.md)
+[仓库地图](../../INDEX.md) · [Content 服务](../../apps/content/README.md)
 
-`@arsvine/core-db` 拥有 Core PostgreSQL 的 Drizzle schema、内容查询、revision 约束和 authoring mutation。它由 API 使用，Console 不能直接访问。
+`@arsvine/core-db` 实现 Content 服务的 PostgreSQL 查询与事务。工作稿和已发布稿在同一记录内分别保存。数据库事务检查工作稿版本、绑定素材与幂等键。
 
-```bash
+数据库的初始结构见 [Content SQL](../../migrations/core/0001_content.sql)。
+
+```sh
 corepack pnpm --filter @arsvine/core-db typecheck
 corepack pnpm --filter @arsvine/core-db build
 ```
-
-表结构的迁移入口在 [`migrations/core/`](../../migrations/core/)，schema 与 migration 变更必须保持同一持久化契约。

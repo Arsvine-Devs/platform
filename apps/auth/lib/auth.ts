@@ -98,15 +98,21 @@ const authPlugins = [
     loginPage: "/sign-in",
     consentPage: "/consent",
     customUserInfoClaims: ({ user }) => ({ role: user.role }),
+    customAccessTokenClaims: ({ user }) =>
+      user
+        ? { principal_type: "user", role: user.role }
+        : { principal_type: "service" },
     scopes: [
       "openid",
       "profile",
       "email",
+      "offline_access",
       "content:read",
       "content:write",
       "content:publish",
       "assets:read",
       "assets:write",
+      "assets:publish",
       "integrations:read",
       "integrations:write",
       "jobs:read",
@@ -137,6 +143,7 @@ function createAuth(database: Pool, secret: string) {
       },
     },
     trustedOrigins,
+    disabledPaths: ["/token"],
     hooks: {
       before: createAuthMiddleware(async (context) => {
         if (

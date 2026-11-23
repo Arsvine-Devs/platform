@@ -3,7 +3,7 @@ import { callControlApi, controlSuccess, isControlApiSuccess } from '../../../..
 import type { ApiPost, ApiTweet } from '@arsvine/contracts';
 import type {
   BlogIndexData,
-  BlogPublishInput,
+  BlogDraftInput,
   BlogVariantData,
   LibraryData,
 } from '../../../../lib/admin-api/contracts';
@@ -21,7 +21,7 @@ function bodyValue(result: unknown) {
 }
 
 function postIndexItem(post: ApiPost): BlogIndexData['posts'][number] {
-  const date = (post.publishedAt ?? post.updatedAt).slice(0, 10);
+  const date = post.date;
   return {
     slug: post.slug,
     date,
@@ -117,10 +117,15 @@ function tweetDashboard(tweets: ApiTweet[]): TweetsDashboardData {
 
 async function get(request: NextRequest, segments: string[]) {
   const route = segments.join('/');
+  if (route === 'assets' || route === 'music') {
+    const path = route === 'assets' ? '/v1/admin/assets' : '/v1/admin/music/ripple';
+    const result = await callControlApi(request, path);
+    return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
+  }
   if (route === 'library') {
     const [postsResult, tweetsResult] = await Promise.all([
-      callControlApi(request, '/v1/posts'),
-      callControlApi(request, '/v1/tweets'),
+      callControlApi(request, '/v1/admin/posts'),
+      callControlApi(request, '/v1/admin/tweets'),
     ]);
     if (!isControlApiSuccess(postsResult)) return postsResult.response;
     if (!isControlApiSuccess(tweetsResult)) return tweetsResult.response;
@@ -161,7 +166,7 @@ async function get(request: NextRequest, segments: string[]) {
   }
 
   if (route === 'blog-index') {
-    const result = await callControlApi(request, '/v1/posts');
+    const result = await callControlApi(request, '/v1/admin/posts');
     if (!isControlApiSuccess(result)) return result.response;
     const posts = Array.isArray(bodyValue(result.data).posts)
       ? (bodyValue(result.data).posts as ApiPost[])
@@ -180,35 +185,38 @@ async function get(request: NextRequest, segments: string[]) {
     const locale = url.searchParams.get('locale')?.trim();
     if (!slug || !locale)
       return NextResponse.json(
-        { ok: false, error: { message: 'Missing slug or locale.' } },
+        { ok: false, error: { message: '请选择文章和语言。' } },
         { status: 400 },
       );
     const result = await callControlApi(
       request,
-      `/v1/posts/${encodeURIComponent(slug)}/variants/${encodeURIComponent(locale)}`,
+      `/v1/admin/posts/${encodeURIComponent(slug)}/variants/${encodeURIComponent(locale)}`,
     );
     if (!isControlApiSuccess(result)) return result.response;
     const body = bodyValue(result.data);
     const post = body.post as ApiPost;
     const variant = body.variant as ApiPost['variants'][number];
     const data: BlogVariantData = {
+      id: post.id,
+      revision: post.revision,
+      publishedRevision: post.publishedRevision,
       slug: post.slug,
       locale: variant.locale as BlogVariantData['locale'],
       title: variant.title,
       excerpt: variant.excerpt,
-      date: (post.publishedAt ?? post.updatedAt).slice(0, 10),
+      date: post.date,
       tags: post.tags,
       pinned: post.pinned,
       accessMode: post.accessMode,
       accessGroup: post.accessGroup ?? '',
       originLocale: variant.originLocale ?? '',
-      content: variant.bodyMdx ?? '',
+      content: variant.bodyMarkdown ?? '',
     };
     return controlSuccess(result, data);
   }
 
   if (route === 'tweets') {
-    const result = await callControlApi(request, '/v1/tweets');
+    const result = await callControlApi(request, '/v1/admin/tweets');
     if (!isControlApiSuccess(result)) return result.response;
     const tweets = Array.isArray(bodyValue(result.data).tweets)
       ? (bodyValue(result.data).tweets as ApiTweet[])
@@ -218,48 +226,83 @@ async function get(request: NextRequest, segments: string[]) {
 
   const tweetMatch = /^tweets\/([^/]+)$/.exec(route);
   if (tweetMatch) {
-    const result = await callControlApi(request, `/v1/tweets/${encodeURIComponent(tweetMatch[1])}`);
+    const result = await callControlApi(
+      request,
+      `/v1/admin/tweets/${encodeURIComponent(tweetMatch[1])}`,
+    );
     if (!isControlApiSuccess(result)) return result.response;
     return controlSuccess(result, bodyValue(result.data).tweet);
   }
 
   return NextResponse.json(
-    { ok: false, error: { message: 'Control route not found.' } },
+    { ok: false, error: { message: '找不到对应的管理接口。' } },
     { status: 404 },
   );
 }
 
 async function mutation(request: NextRequest, segments: string[]) {
   const route = segments.join('/');
-  const raw = await request.json().catch(() => ({}));
   const method = request.method;
   const requireCsrf = method !== 'GET';
+  if (route === 'assets' && method === 'POST') {
+    const result = await callControlApi(request, '/v1/admin/assets', {
+      method,
+      requireCsrf,
+      upload: true,
+    });
+    return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
+  }
+  const raw = await request.json().catch(() => ({}));
 
-  if (route === 'publish') {
-    const input = raw as BlogPublishInput;
+  const assetAction = /^assets\/([a-f0-9-]+)\/(publish|unpublish)$/.exec(route);
+  if (assetAction && method === 'POST') {
+    const result = await callControlApi(request, '/v1/admin/' + route, { method, requireCsrf });
+    return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
+  }
+  if (
+    (route === 'music' && method === 'PATCH') ||
+    ((route === 'music/publish' || route === 'music/unpublish') && method === 'POST')
+  ) {
+    const result = await callControlApi(
+      request,
+      '/v1/admin/music/ripple' + route.slice('music'.length),
+      {
+        method,
+        requireCsrf,
+        body: method === 'PATCH' ? raw : undefined,
+      },
+    );
+    return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
+  }
+
+  if (route === 'blog-draft' && method === 'POST') {
+    const input = raw as BlogDraftInput;
     const slug = typeof input.slug === 'string' ? input.slug.trim().toLowerCase() : '';
     if (!slug || !Array.isArray(input.variants) || input.variants.length === 0) {
       return NextResponse.json(
-        { ok: false, error: { message: 'A slug and at least one locale variant are required.' } },
+        { ok: false, error: { message: '请填写文章链接标识，并添加至少一个语言版本。' } },
         { status: 422 },
       );
     }
-    const existing = await callControlApi(request, `/v1/posts/${encodeURIComponent(slug)}`);
-    if (!isControlApiSuccess(existing) && existing.response.status !== 404) {
-      return existing.response;
+    if (
+      input.id &&
+      (!Number.isSafeInteger(input.revision) || !input.revision || input.revision < 1)
+    ) {
+      return NextResponse.json(
+        { ok: false, error: { message: '缺少草稿版本，请重新加载后再保存。' } },
+        { status: 428 },
+      );
     }
-    const post = isControlApiSuccess(existing) ? (bodyValue(existing.data).post as ApiPost) : null;
     const saved = await callControlApi(
       request,
-      post ? `/v1/posts/${encodeURIComponent(post.id)}` : '/v1/posts',
+      input.id ? `/v1/admin/posts/${encodeURIComponent(input.id)}` : '/v1/admin/posts',
       {
-        method: post ? 'PATCH' : 'POST',
+        method: input.id ? 'PATCH' : 'POST',
         requireCsrf,
-        headers: post ? { 'If-Match': `"${post.revision}"` } : undefined,
+        headers: input.id ? { 'If-Match': `"${input.revision}"` } : undefined,
         body: {
           slug,
-          ...(!post ? { sourceLocale: input.variants[0].locale } : {}),
-          status: 'published',
+          ...(!input.id ? { sourceLocale: input.variants[0].locale } : {}),
           date: input.date || undefined,
           pinned: input.pinned,
           accessMode: input.accessMode,
@@ -267,7 +310,7 @@ async function mutation(request: NextRequest, segments: string[]) {
           tags: input.tags,
           variants: input.variants.map(({ content, ...variant }) => ({
             ...variant,
-            bodyMdx: content,
+            bodyMarkdown: content,
           })),
         },
       },
@@ -276,8 +319,35 @@ async function mutation(request: NextRequest, segments: string[]) {
     return controlSuccess(saved, bodyValue(saved.data).post);
   }
 
+  if (method === 'POST' && (route === 'blog-publish' || route === 'blog-unpublish')) {
+    const { id, revision } = bodyValue(raw);
+    if (
+      typeof id !== 'string' ||
+      typeof revision !== 'number' ||
+      !Number.isSafeInteger(revision) ||
+      revision < 1
+    ) {
+      return NextResponse.json(
+        { ok: false, error: { message: '请先保存草稿，再调整发布状态。' } },
+        { status: 428 },
+      );
+    }
+    const action = route === 'blog-publish' ? 'publish' : 'unpublish';
+    const result = await callControlApi(
+      request,
+      `/v1/admin/posts/${encodeURIComponent(id)}/${action}`,
+      {
+        method,
+        requireCsrf,
+        headers: { 'If-Match': `"${revision}"` },
+      },
+    );
+    if (!isControlApiSuccess(result)) return result.response;
+    return controlSuccess(result, bodyValue(result.data).post);
+  }
+
   if (route === 'tweets') {
-    const result = await callControlApi(request, '/v1/tweets', {
+    const result = await callControlApi(request, '/v1/admin/tweets', {
       method: 'POST',
       requireCsrf,
       body: tweetWriteBody(raw as CreateTweetInput),
@@ -295,7 +365,7 @@ async function mutation(request: NextRequest, segments: string[]) {
 
   const tweetMatch = /^tweets\/([^/]+)$/.exec(route);
   if (tweetMatch && (method === 'PATCH' || method === 'DELETE')) {
-    const path = `/v1/tweets/${encodeURIComponent(tweetMatch[1])}`;
+    const path = `/v1/admin/tweets/${encodeURIComponent(tweetMatch[1])}`;
     const revision = request.headers.get('If-Match');
     const result = await callControlApi(request, path, {
       method,
@@ -310,7 +380,7 @@ async function mutation(request: NextRequest, segments: string[]) {
   }
 
   return NextResponse.json(
-    { ok: false, error: { message: 'Control route not found.' } },
+    { ok: false, error: { message: '找不到对应的管理接口。' } },
     { status: 404 },
   );
 }

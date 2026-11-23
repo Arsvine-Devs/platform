@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp, EyeOff, Globe, Hash, Pin, Shield, Trash2 } from
 import type { TweetItem, TweetVisibility } from '@/lib/tweets-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 import { formatTimestamp } from './tweet-utils';
 import { SITE_TWEET_LOCALES } from '../../lib/tweets-types';
@@ -18,7 +18,6 @@ type TweetCardProps = {
 };
 
 export default function TweetCard({ tweet, onEdit, onDelete }: TweetCardProps) {
-  const { locale, t } = useI18n();
   const [translationsOpen, setTranslationsOpen] = useState(false);
   const hasTranslations = Boolean(tweet.translations && Object.keys(tweet.translations).length > 0);
   const visibility: TweetVisibility = (tweet.visibility ?? 'public') as TweetVisibility;
@@ -35,10 +34,10 @@ export default function TweetCard({ tweet, onEdit, onDelete }: TweetCardProps) {
           <span className="font-mono text-sm font-medium">{tweet.id}</span>
           <p className="mt-1 text-xs text-muted-foreground">
             {t('tweets.createdAt')}{' '}
-            <time dateTime={tweet.createdAt}>{formatTimestamp(tweet.createdAt, locale)}</time> ·{' '}
+            <time dateTime={tweet.createdAt}>{formatTimestamp(tweet.createdAt)}</time> ·{' '}
             {t('tweets.updatedAt')}{' '}
             {tweet.updatedAt ? (
-              <time dateTime={tweet.updatedAt}>{formatTimestamp(tweet.updatedAt, locale)}</time>
+              <time dateTime={tweet.updatedAt}>{formatTimestamp(tweet.updatedAt)}</time>
             ) : (
               '—'
             )}
@@ -58,7 +57,12 @@ export default function TweetCard({ tweet, onEdit, onDelete }: TweetCardProps) {
           ) : null}
         </div>
       </div>
-      <p className="mt-4 whitespace-pre-wrap text-sm leading-7">{tweet.content}</p>
+      <p
+        lang={tweet.lang === 'other' ? '' : tweet.lang}
+        className="mt-4 whitespace-pre-wrap text-sm leading-7"
+      >
+        {tweet.content}
+      </p>
       {tweet.tags && tweet.tags.length > 0 ? (
         <div className="mt-4 flex flex-wrap gap-2 text-xs text-muted-foreground">
           {tweet.tags.map((tag) => (
@@ -106,7 +110,9 @@ export default function TweetCard({ tweet, onEdit, onDelete }: TweetCardProps) {
                         <span className="text-xs text-success">{t('tweets.translationFresh')}</span>
                       )}
                     </div>
-                    <p className="whitespace-pre-wrap leading-7">{translation.content}</p>
+                    <p lang={translationLocale} className="whitespace-pre-wrap leading-7">
+                      {translation.content}
+                    </p>
                   </div>
                 );
               })}

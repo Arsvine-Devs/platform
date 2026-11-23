@@ -44,7 +44,9 @@ beforeEach(() => {
 describe('POST /api/web/deployments', () => {
   it('rejects editors and other origins before reaching the controller', async () => {
     mocks.session.mockResolvedValueOnce({ role: 'editor', userId: 'editor-id' });
-    expect((await POST(request())).status).toBe(403);
+    const editor = await POST(request());
+    expect(editor.status).toBe(403);
+    expect(await editor.json()).toEqual({ error: '当前会话无法发起部署。' });
     expect((await POST(request('https://other.example'))).status).toBe(403);
     expect(mocks.deploy).not.toHaveBeenCalled();
   });

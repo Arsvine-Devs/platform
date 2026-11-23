@@ -255,6 +255,10 @@ def main(argv=None):
         security.add_argument("--rate-limit", choices=("off", "path", "host-post"), default="off")
     installer = commands.add_parser("install")
     installer.add_argument("--origin-only", action="store_true")
+    observation_installer = commands.add_parser("install-observation")
+    observation_installer.add_argument(
+        "--collectors-only", action="store_true", help="Enable Prometheus and Node Exporter"
+    )
     commands.add_parser("apply-firewall")
     daemon = commands.add_parser("serve")
     daemon.add_argument("--origin-only", action="store_true")
@@ -335,6 +339,13 @@ def main(argv=None):
             if args.registry != CONFIG / "sites.json":
                 raise ValueError("Install using the root-owned host registry path")
             install(sites, asset_hostname=registry.asset_hostname, origin_only=args.origin_only)
+        elif args.command == "install-observation":
+            from .host import install_observation
+
+            root_required()
+            if args.registry != CONFIG / "sites.json":
+                raise ValueError("Install observation using the root-owned host registry path")
+            install_observation(sites, collectors_only=args.collectors_only)
         elif args.command == "bootstrap-archive":
             if args.registry != CONFIG / "sites.json":
                 raise ValueError("Bootstrap using the root-owned host registry path")
@@ -352,7 +363,10 @@ def main(argv=None):
                 token_file = Path(credentials) / "github-token"
                 if token_file.is_file():
                     github = GitHub(token_file.read_text(encoding="utf-8").strip())
-            serve(Controller(sites, STATE, github), activated_socket())
+            serve(
+                Controller(sites, STATE, github, public_probes=not args.origin_only),
+                activated_socket(),
+            )
         elif args.command == "sync-edge":
             if args.registry != CONFIG / "sites.json":
                 raise ValueError("Publish using the root-owned host registry path")

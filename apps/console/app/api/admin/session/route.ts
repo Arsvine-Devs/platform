@@ -3,7 +3,6 @@ import { getSessionFromRequest } from '../../../../lib/auth';
 import { getClientKey } from '../../../../lib/client-key';
 import { enforceRateLimit } from '../../../../lib/rate-limit';
 import { privateJson } from '../../../../lib/private-response';
-import { readControlPlanePrincipal } from '../../../../lib/control-plane';
 import type { SessionData } from '../../../../lib/admin-api/contracts';
 
 export async function GET(request: NextRequest) {
@@ -19,7 +18,7 @@ export async function GET(request: NextRequest) {
 
   const session = await getSessionFromRequest(request);
   if (!session) {
-    return NextResponse.json({ ok: false, error: { message: 'Unauthorized' } }, { status: 401 });
+    return NextResponse.json({ ok: false, error: { message: '请先登录。' } }, { status: 401 });
   }
 
   const data: SessionData = {
@@ -31,21 +30,6 @@ export async function GET(request: NextRequest) {
     csrf: session.csrf,
     amr: session.amr,
   };
-  if (
-    session.authSource === 'oidc' &&
-    'accessToken' in session &&
-    typeof session.accessToken === 'string'
-  ) {
-    try {
-      data.controlPlane = await readControlPlanePrincipal(session.accessToken);
-    } catch (error) {
-      console.error('[admin/session] control API verification failed:', error);
-      return NextResponse.json(
-        { ok: false, error: { message: 'Control API unavailable.' } },
-        { status: 503 },
-      );
-    }
-  }
   return privateJson({
     ok: true,
     data,

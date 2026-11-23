@@ -3,7 +3,7 @@
 import { Plus } from 'lucide-react';
 
 import { EmptyState, LoadingState } from '@/components/admin/blocks';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import TweetCard from './tweet-card';
@@ -34,7 +34,6 @@ export default function TweetListPanel({
   onEdit,
   onDelete,
 }: TweetListPanelProps) {
-  const { t } = useI18n();
   return (
     <section
       className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5"

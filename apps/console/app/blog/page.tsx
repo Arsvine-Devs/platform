@@ -16,7 +16,11 @@ export default async function BlogPage({
 
   return (
     <AdminShell csrfToken={session.csrf} email={session.email} role={session.role}>
-      <BlogPageClient csrfToken={session.csrf} initialSelection={await searchParams} />
+      <BlogPageClient
+        csrfToken={session.csrf}
+        canPublish={session.role === 'owner'}
+        initialSelection={await searchParams}
+      />
     </AdminShell>
   );
 }

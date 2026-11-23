@@ -146,8 +146,8 @@ function Sidebar({
   side = 'left',
   variant = 'sidebar',
   collapsible = 'offcanvas',
-  mobileTitle = 'Sidebar',
-  mobileDescription = 'Displays the mobile sidebar.',
+  mobileTitle = '侧栏',
+  mobileDescription = '显示管理导航。',
   className,
   children,
   dir,
@@ -250,7 +250,7 @@ function Sidebar({
 
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
   const { toggleSidebar } = useSidebar();
-  const label = typeof props['aria-label'] === 'string' ? props['aria-label'] : 'Toggle Sidebar';
+  const label = typeof props['aria-label'] === 'string' ? props['aria-label'] : '切换侧栏';
 
   return (
     <Button
@@ -275,7 +275,7 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 
 function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
   const { toggleSidebar } = useSidebar();
-  const label = typeof props['aria-label'] === 'string' ? props['aria-label'] : 'Toggle Sidebar';
+  const label = typeof props['aria-label'] === 'string' ? props['aria-label'] : '切换侧栏';
 
   return (
     <button

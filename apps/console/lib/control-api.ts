@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getApiBaseUrl } from './api-base';
+import { internalServiceUrl } from '@arsvine/site-config';
 import { getSessionFromRequest, verifyCsrf, type AuthenticatedSession } from './auth';
 
 type ControlApiSuccess = {
@@ -12,6 +12,21 @@ type ControlApiFailure = { response: NextResponse; session?: AuthenticatedSessio
 
 export type ControlApiResult = ControlApiSuccess | ControlApiFailure;
 
+const contentErrorMessages = new Map([
+  ['AUTH_REQUIRED', '请先登录。'],
+  ['AUTH_INVALID', '登录已失效，请重新登录。'],
+  ['INSUFFICIENT_SCOPE', '当前账号没有执行此操作的权限。'],
+  ['NOT_FOUND', '找不到这项内容。'],
+  ['REVISION_CONFLICT', '内容已被更新，请重新加载后再操作。'],
+  ['PRECONDITION_REQUIRED', '缺少当前版本，请重新加载后再操作。'],
+  ['IDEMPOTENCY_KEY_REQUIRED', '缺少有效的操作标识，请刷新页面后重试。'],
+  ['IDEMPOTENCY_CONFLICT', '同一次操作提交了不同的数据，请刷新页面后重试。'],
+  ['RESOURCE_CONFLICT', '当前状态有冲突，请检查相关内容后重试。'],
+  ['VALIDATION_FAILED', '请求数据无效，请检查填写的内容。'],
+  ['UPLOAD_BUSY', '上传服务繁忙，请稍后再试。'],
+  ['NOT_READY', '内容服务暂时不可用。'],
+]);
+
 function failure(status: number, message: string, code?: string) {
   return NextResponse.json(
     { ok: false, error: { ...(code ? { code } : {}), message } },
@@ -22,13 +37,26 @@ function failure(status: number, message: string, code?: string) {
 export async function callControlApi(
   request: NextRequest,
   path: string,
-  options: { method?: string; body?: unknown; requireCsrf?: boolean; headers?: HeadersInit } = {},
+  options: {
+    method?: string;
+    body?: unknown;
+    upload?: boolean;
+    requireCsrf?: boolean;
+    headers?: HeadersInit;
+  } = {},
 ): Promise<ControlApiResult> {
-  const session = await getSessionFromRequest(request);
-  if (!session) return { response: failure(401, 'Unauthorized') };
+  let session;
+  try {
+    session = await getSessionFromRequest(request);
+  } catch {
+    return {
+      response: failure(503, '登录服务暂时不可用。', 'AUTH_UNAVAILABLE'),
+    };
+  }
+  if (!session) return { response: failure(401, '请先登录。') };
 
   if (options.requireCsrf && !verifyCsrf(request, session)) {
-    return { response: failure(403, 'Invalid CSRF token.', 'CSRF_INVALID'), session };
+    return { response: failure(403, '请求验证失败，请刷新页面后重试。', 'CSRF_INVALID'), session };
   }
 
   if (
@@ -37,60 +65,72 @@ export async function callControlApi(
     typeof session.accessToken !== 'string'
   ) {
     return {
-      response: failure(503, 'Control API session is unavailable.', 'CONTROL_API_UNAVAILABLE'),
+      response: failure(503, '无法建立内容管理会话，请重新登录。', 'CONTROL_API_UNAVAILABLE'),
       session,
     };
   }
 
   let url: URL;
   try {
-    url = new URL(path.replace(/^\//, ''), getApiBaseUrl());
+    url = new URL(path, internalServiceUrl('content'));
   } catch {
     return {
-      response: failure(503, 'Control API is not configured.', 'CONTROL_API_UNAVAILABLE'),
+      response: failure(503, '内容管理服务尚未配置。', 'CONTROL_API_UNAVAILABLE'),
       session,
     };
   }
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    const headers = new Headers(options.headers);
+    headers.set('Accept', 'application/json');
+    headers.set('Authorization', `Bearer ${session.accessToken}`);
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    if (options.upload) {
+      for (const name of ['content-type', 'x-filename']) {
+        const value = request.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+    }
+    for (const name of ['if-match', 'idempotency-key']) {
+      const value = request.headers.get(name);
+      if (value && !headers.has(name)) headers.set(name, value);
+    }
+    const init: RequestInit & { duplex?: 'half' } = {
       method: options.method ?? 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${session.accessToken}`,
-        ...options.headers,
-        ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(request.headers.get('if-match')
-          ? { 'If-Match': request.headers.get('if-match')! }
-          : {}),
-      },
-      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      headers,
+      ...(options.upload
+        ? { body: request.body, duplex: 'half' as const }
+        : { body: options.body === undefined ? undefined : JSON.stringify(options.body) }),
       cache: 'no-store',
-      signal: AbortSignal.timeout(10000),
-    });
+      signal: AbortSignal.timeout(options.upload ? 120000 : 10000),
+    };
+    response = await fetch(url, init);
   } catch (error) {
     console.error('[control-api] request failed:', error);
     return {
-      response: failure(503, 'Control API unavailable.', 'CONTROL_API_UNAVAILABLE'),
+      response: failure(503, '内容管理服务暂时不可用。', 'CONTROL_API_UNAVAILABLE'),
       session,
     };
   }
 
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    const error =
-      payload && typeof payload === 'object' && payload !== null && 'error' in payload
-        ? (payload as { error?: { code?: string; message?: string } }).error
-        : undefined;
-    return {
-      response: failure(
-        response.status,
-        error?.message ?? `Control API request failed (${response.status}).`,
-        error?.code,
-      ),
-      session,
-    };
+    const { status } = response;
+    const code =
+      typeof payload?.code === 'string'
+        ? payload.code
+        : typeof payload?.error?.code === 'string'
+          ? payload.error.code
+          : undefined;
+    const message =
+      status === 413
+        ? '上传文件不能超过 32 MiB。'
+        : status === 415
+          ? '文件格式不受支持，或与实际内容不符。'
+          : ((code ? contentErrorMessages.get(code) : undefined) ??
+            `内容请求失败（HTTP ${status}）。`);
+    return { response: failure(status, message, code), session };
   }
 
   return { session, data: payload, status: response.status };
@@ -103,7 +143,6 @@ export function controlSuccess(result: ControlApiSuccess, data: unknown, status 
       status,
       headers: {
         'Cache-Control': 'private, no-store',
-        ...(result.status === 200 ? {} : {}),
       },
     },
   );

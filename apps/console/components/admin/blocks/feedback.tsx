@@ -5,10 +5,9 @@ import { Loader2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 export function LoadingState({ label }: { label?: string }) {
-  const { t } = useI18n();
   return (
     <div
       className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground"
@@ -54,7 +53,6 @@ type AsyncActionProps = React.ComponentProps<typeof Button> & {
 };
 
 export function AsyncAction({ busy = false, busyLabel, children, ...props }: AsyncActionProps) {
-  const { t } = useI18n();
   return (
     <Button {...props} disabled={busy || props.disabled} aria-busy={busy || undefined}>
       {busy ? (

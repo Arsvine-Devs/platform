@@ -1,7 +1,7 @@
 'use client';
 
 import { Calendar } from 'lucide-react';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -23,7 +23,6 @@ export default function MonthIndexPanel({
   onGranularityChange,
   onSelect,
 }: MonthIndexPanelProps) {
-  const { locale, t } = useI18n();
   return (
     <section className="grid min-h-0 gap-4" aria-label={t('tweets.timeIndex')}>
       <div className="flex items-center gap-2">
@@ -66,9 +65,7 @@ export default function MonthIndexPanel({
                     <span className="text-xs text-muted-foreground">
                       {group.count} ·{' '}
                       {group.updatedAt ? (
-                        <time dateTime={group.updatedAt}>
-                          {formatTimestamp(group.updatedAt, locale)}
-                        </time>
+                        <time dateTime={group.updatedAt}>{formatTimestamp(group.updatedAt)}</time>
                       ) : (
                         '—'
                       )}

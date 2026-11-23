@@ -22,7 +22,9 @@ def postgres_site(site: str, port: int) -> dict[str, object]:
     }
 
 
-def test_content_requires_a_core_database_in_the_same_environment(tmp_path: Path) -> None:
+def test_scoped_postgres_provisions_a_content_owned_database_per_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     registry = tmp_path / "sites.json"
     content = postgres_site("content", 12006)
     content["preview"] = {
@@ -30,18 +32,9 @@ def test_content_requires_a_core_database_in_the_same_environment(tmp_path: Path
         "port": 12007,
         "accessAudience": "a" * 64,
     }
-    registry.write_text(json.dumps({"sites": [content, postgres_site("api", 12004)]}))
-    with pytest.raises(ValueError, match="Content preview requires the same-environment API"):
-        provision.registered_slots(registry)
-
-
-def test_provision_enrolls_content_reader_without_an_independent_database(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    registry = tmp_path / "sites.json"
-    registry.write_text(
-        json.dumps({"sites": [postgres_site("content", 12006), postgres_site("api", 12004)]})
-    )
+    realm = postgres_site("realm", 12008)
+    realm["localServices"] = ["postgres", "valkey"]
+    registry.write_text(json.dumps({"sites": [realm, content]}))
     monkeypatch.setattr(provision, "CONFIG", tmp_path)
     monkeypatch.setattr(provision.os, "geteuid", lambda: 0, raising=False)
     monkeypatch.setattr(
@@ -49,97 +42,78 @@ def test_provision_enrolls_content_reader_without_an_independent_database(
         "psql",
         lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "127.0.0.1\n", ""),
     )
-    owner = provision.role("api", "production")
-    reader = provision.role("content", "production")
-    credentials = {"postgres": {owner: "api-fixture", reader: "reader-fixture"}, "valkey": {}}
-    monkeypatch.setattr(provision, "get_credentials", lambda *args: credentials)
-    events: list[tuple[str, ...]] = []
-
-    def setup(identifier: str, password: str):
-        events.append((identifier, password))
-
-    def grant(identifier: str, database: str, password: str):
-        events.append((identifier, database, password))
-        return True
-
-    monkeypatch.setattr(provision, "postgres_setup", setup)
-    monkeypatch.setattr(provision, "postgres_content_reader", grant)
-    environment = tmp_path / "env/content-production.env"
-    environment.parent.mkdir()
-    environment.write_text("CONTENT_PUBLISH_TOKEN=fixture-old\n")
-    provision.provision(registry)
-    assert events == [(owner, "api-fixture"), (reader, owner, "reader-fixture")]
-    assert environment.read_text().splitlines() == [
-        "CONTENT_PUBLISH_TOKEN=fixture-old",
-        f"CORE_DATABASE_URL=postgresql://{reader}:reader-fixture@127.0.0.1:5432/{owner}",
-    ]
-
-
-def test_content_reader_scope_plans_and_reconciles_only_the_registered_reader(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    registry = tmp_path / "sites.json"
-    cache_user = postgres_site("cache-user", 12002)
-    cache_user["localServices"] = ["valkey"]
-    registry.write_text(
-        json.dumps(
-            {"sites": [cache_user, postgres_site("content", 12006), postgres_site("api", 12004)]}
-        )
+    writer_roles = {env: provision.role("content", env) for env in ("production", "preview")}
+    writers: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        provision, "postgres_setup", lambda user, password: writers.append((user, password))
     )
-    monkeypatch.setattr(provision, "CONFIG", tmp_path)
-    monkeypatch.setattr(provision.os, "geteuid", lambda: 0, raising=False)
-    owner = provision.role("api", "production")
-    reader = provision.role("content", "production")
-    credential_path = tmp_path / "data-credentials.json"
-    previous = {"postgres": {owner: "writer"}, "valkey": {"untouched": "cache-credential"}}
-    credential_path.write_text(json.dumps(previous))
-    env = tmp_path / "env"
-    env.mkdir()
-    api_env = env / "api-production.env"
-    api_env.write_text("CORE_DATABASE_URL=unchanged\n")
-    content_env = env / "content-production.env"
-    content_env.write_text("UNRELATED_SETTING=kept\n")
-    parser = argparse.ArgumentParser()
-    provision.add_arguments(parser)
-    selection = ["--sites", str(registry), "--content-reader"]
-    calls: list[tuple[str, str]] = []
 
-    def unexpected(*args: object, **kwargs: object) -> None:
-        pytest.fail("Content reader provisioning touched an unrelated service")
-
-    def reconcile(identifier: str, database: str, password: str) -> bool:
-        assert password
-        calls.append((identifier, database))
-        return True
+    def unexpected(*args, **kwargs):
+        pytest.fail("A scoped PostgreSQL invocation must leave the shared Valkey instance alone")
 
     monkeypatch.setattr(provision.shutil, "which", unexpected)
-    monkeypatch.setattr(provision, "postgres_setup", unexpected)
     monkeypatch.setattr(provision, "apply_valkey", unexpected)
-    monkeypatch.setattr(provision, "restore", unexpected)
-    monkeypatch.setattr(provision, "postgres_content_reader", reconcile)
-    monkeypatch.setattr(
-        provision,
-        "psql",
-        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "127.0.0.1\n", ""),
-    )
-    provision.command(parser.parse_args(selection), parser)
-    assert json.loads(capsys.readouterr().out) == {"postgres_readers": {reader: owner}}
-    assert calls == []
-    assert json.loads(credential_path.read_text()) == previous
-    assert content_env.read_text() == "UNRELATED_SETTING=kept\n"
+    parser = argparse.ArgumentParser()
+    provision.add_arguments(parser)
+    scope = ["--sites", str(registry), "--site", "content"]
+    provision.command(parser.parse_args(scope), parser)
+    assert json.loads(capsys.readouterr().out) == {
+        "postgres": sorted(writer_roles.values()),
+        "valkey": [],
+    }
+    assert writers == []
+    provision.command(parser.parse_args([*scope, "--apply"]), parser)
+    assert {user for user, _ in writers} == set(writer_roles.values())
+    assert writers[0][1] != writers[1][1]
+    for environment, role in writer_roles.items():
+        file = tmp_path / f"env/content-{environment}.env"
+        assert file.read_text().startswith(f"CONTENT_DATABASE_URL=postgresql://{role}:")
+        assert file.read_text().endswith(f"/{role}\n")
+    assert provision.registered_slots(registry, project="realm")[1] == set()
+    assert provision.registered_slots(registry)[1] == {("realm", "production")}
 
-    provision.command(parser.parse_args([*selection, "--apply"]), parser)
-    assert calls == [(reader, owner)]
-    current = json.loads(credential_path.read_text())
-    assert current["valkey"] == previous["valkey"]
-    assert current["postgres"][owner] == "writer"
-    password = current["postgres"][reader]
-    assert content_env.read_text().splitlines() == [
-        "UNRELATED_SETTING=kept",
-        f"CORE_DATABASE_URL=postgresql://{reader}:{password}@127.0.0.1:5432/{owner}",
-    ]
-    assert api_env.read_text() == "CORE_DATABASE_URL=unchanged\n"
-    assert set(env.iterdir()) == {api_env, content_env}
+
+@pytest.mark.skipif(os.name != "posix", reason="Uses root-owned Auth state")
+def test_auth_state_binds_only_same_environment_client_ids_to_content(tmp_path, monkeypatch):
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "issuer": "https://auth-preview.example.com",
+                "clients": {
+                    "console": {"id": "console-preview", "secret": "fixture-console-secret"},
+                    "realm": {"id": "realm-preview", "secret": "fixture-realm-secret"},
+                },
+            }
+        )
+    )
+    state.chmod(0o600)
+    real_fstat = os.fstat
+
+    def root_file(fd):
+        attributes = list(real_fstat(fd))
+        attributes[4] = 0
+        return os.stat_result(attributes)
+
+    monkeypatch.setattr(initialize_environment.os, "fstat", root_file)
+    with pytest.raises(ValueError, match="another environment"):
+        initialize_environment.auth_client_bindings(
+            state, issuer="https://auth.example.com", realm=True
+        )
+    bound = initialize_environment.auth_client_bindings(
+        state, issuer="https://auth-preview.example.com", realm=True
+    )
+    assert bound["content"]["CONTENT_USER_CLIENT_IDS"] == "console-preview"
+    assert json.loads(bound["content"]["CONTENT_CLIENT_GRANTS"].strip("'")) == {
+        "realm-preview": {"scopes": ["content:protected:read"], "collections": ["posts"]},
+    }
+    assert set(bound["content"]) == {"CONTENT_CLIENT_GRANTS", "CONTENT_USER_CLIENT_IDS"}
+    assert bound["realm"]["CONTENT_SERVICE_CLIENT_ID"] == "realm-preview"
+    state.chmod(0o644)
+    with pytest.raises(ValueError, match="private root-owned"):
+        initialize_environment.auth_client_bindings(
+            state, issuer="https://auth-preview.example.com", realm=True
+        )
 
 
 def test_valkey_configuration_is_retried_until_running(

@@ -1,7 +1,6 @@
 # ARSVINE PLATFORM — AI entrypoint
 
-ARSVINE PLATFORM is a pnpm workspace for the Console BFF, Auth/OIDC provider,
-Control API, published Content read plane, and small shared runtime packages.
+ARSVINE PLATFORM contains Console, Auth, Content, Operations and their shared runtime packages.
 
 ## Scope and authority
 
@@ -26,22 +25,17 @@ Control API, published Content read plane, and small shared runtime packages.
 
 ## Runtime boundaries
 
-1. `apps/console` owns the browser UI, the host-only Console session, and the
-   same-origin BFF. It MUST call the Control API rather than Core DB,
-   or Auth storage directly.
+1. `apps/console` owns the UI, host-only session and same-origin BFF. Use Content HTTP APIs and the Operations socket from the BFF.
 2. `apps/auth` owns Better Auth, OAuth/OIDC, JWKS, passkeys, TOTP, and Auth DB.
-3. `apps/api` owns Core authoring and publication orchestration.
-4. `apps/content` owns the read-only published content service. It uses a
-   dedicated PostgreSQL role restricted to the publication views.
-5. `packages/*` own only their named shared boundary; do not reintroduce
+3. `apps/content` owns drafts, publication, assets and published reads. Its PostgreSQL role is unique to the environment.
+4. `packages/*` own only their named shared boundary; do not reintroduce
    service-specific behavior into a generic package.
-6. `@arsvine/env` owns dotenv loading and primitive environment normalization;
+5. `@arsvine/env` owns dotenv loading and primitive environment normalization;
    service policy stays in the consuming service.
-7. Console calls Auth and API. API writes Core. Realm reads published content
-   through Content. Only protected Content reads need Auth.
-8. `ops/src/arsvine_ops/web` owns site deployment, routing, and service isolation. Keep its
+6. Realm reads published content from Content. Ripple gets its published playlist through the same-environment gateway route. Protected reads require approved scoped machine access and the current access group.
+7. `ops/src/arsvine_ops/web` owns site deployment, routing, and service isolation. Keep its
    registration and release contract aligned with `ops/src/arsvine_ops/build` and `site.yaml`.
-9. Read the version-matched Next.js docs in the application's
+8. Read the version-matched Next.js docs in the application's
    `node_modules/next/dist/docs/` before changing Next routes, rendering, or caches.
    Next DevTools is configured for local development.
 

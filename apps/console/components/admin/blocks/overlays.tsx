@@ -21,7 +21,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 type DetailSheetProps = {
   open: boolean;
@@ -79,7 +79,6 @@ export function ConfirmAction({
   destructive = false,
   busy = false,
 }: ConfirmActionProps) {
-  const { t } = useI18n();
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>

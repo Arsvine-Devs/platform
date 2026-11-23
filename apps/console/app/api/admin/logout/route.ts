@@ -3,7 +3,7 @@ import { clearAuthCookies, getSessionFromRequest, verifyCsrf } from '../../../..
 import { deleteOidcSession, oidcSessionIdFromRequest } from '../../../../lib/oidc-session';
 import { getClientKey } from '../../../../lib/client-key';
 import { enforceRateLimit } from '../../../../lib/rate-limit';
-import { buildLogoutUrl } from '../../../../lib/oidc';
+import { buildLogoutUrl, revokeOidcSession } from '../../../../lib/oidc';
 
 export async function POST(request: NextRequest) {
   const limiter = await enforceRateLimit(`logout:${getClientKey(request)}`, 30, 60_000);
@@ -20,12 +20,12 @@ export async function POST(request: NextRequest) {
   // token, mirroring the rest of the admin write surface.
   const session = await getSessionFromRequest(request);
   if (!session) {
-    return NextResponse.json({ ok: false, error: { message: 'Unauthorized' } }, { status: 401 });
+    return NextResponse.json({ ok: false, error: { message: '请先登录。' } }, { status: 401 });
   }
 
   if (!verifyCsrf(request, session)) {
     return NextResponse.json(
-      { ok: false, error: { message: 'Invalid CSRF token.' } },
+      { ok: false, error: { message: '请求验证失败，请刷新页面后重试。' } },
       { status: 403 },
     );
   }
@@ -36,7 +36,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('[admin/logout] Auth RP-initiated logout is not configured:', error);
   }
-  if (session.authSource === 'oidc') await deleteOidcSession(oidcSessionIdFromRequest(request));
+  const closedSession = await deleteOidcSession(oidcSessionIdFromRequest(request));
+  if (closedSession) {
+    await revokeOidcSession(closedSession).catch(() => {
+      console.warn('[admin/logout] Auth token revocation failed');
+    });
+  }
   const response = NextResponse.json({ ok: true, data: { authLogoutUrl } });
   clearAuthCookies(response);
   return response;

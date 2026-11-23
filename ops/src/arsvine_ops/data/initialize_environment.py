@@ -6,7 +6,9 @@ import argparse
 import datetime
 import json
 import os
+import re
 import secrets
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -61,6 +63,60 @@ def lookup_password_file(slot: str) -> dict[str, str]:
     return values
 
 
+def auth_client_bindings(
+    auth_state: Path, *, issuer: str, realm: bool
+) -> dict[str, dict[str, str]]:
+    descriptor = os.open(auth_state, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        attributes = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(attributes.st_mode)
+            or attributes.st_uid != 0
+            or attributes.st_mode & 0o077
+        ):
+            raise ValueError("Auth bootstrap state must be a private root-owned file")
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError("Auth bootstrap state exceeds the expected size")
+    state = json.loads(data)
+    if state["issuer"] != issuer:
+        raise ValueError("Auth bootstrap file belongs to another environment")
+
+    def credentials(name: str) -> tuple[str, str]:
+        client = state["clients"][name]
+        identifier, secret = client["id"], client["secret"]
+        if (
+            not isinstance(identifier, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", identifier, re.ASCII)
+            or not isinstance(secret, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.~:+/=-]{1,1024}", secret, re.ASCII)
+        ):
+            raise ValueError("Invalid Auth client credential")
+        return identifier, secret
+
+    console, console_secret = credentials("console")
+    result: dict[str, dict[str, str]] = {
+        "console": {
+            "AUTH_OIDC_CLIENT_ID": console,
+            "AUTH_OIDC_CLIENT_SECRET": f"'{console_secret}'",
+        },
+        "content": {"CONTENT_USER_CLIENT_IDS": console, "CONTENT_CLIENT_GRANTS": "'{}'"},
+    }
+    if realm:
+        realm_id, realm_secret = credentials("realm")
+        if realm_id == console:
+            raise ValueError("Console and Realm require distinct Auth clients")
+        result["realm"] = {
+            "CONTENT_SERVICE_CLIENT_ID": realm_id,
+            "CONTENT_SERVICE_CLIENT_SECRET": f"'{realm_secret}'",
+        }
+        grants = {realm_id: {"scopes": ["content:protected:read"], "collections": ["posts"]}}
+        result["content"]["CONTENT_CLIENT_GRANTS"] = (
+            f"'{json.dumps(grants, separators=(',', ':'))}'"
+        )
+    return result
+
+
 def environment_values(
     registrations: Mapping[str, Site], environment: str, auth_state: Path | None
 ) -> None:
@@ -69,10 +125,15 @@ def environment_values(
         for name, entry in registrations.items()
         if environment in entry.targets
     }
-    if not by_name.keys() >= {"auth", "api", "console", "content", "realm"}:
-        raise ValueError(
-            "Register Auth, API, Console, Content, and Realm for this environment first"
+    if not by_name.keys() >= {"auth", "console", "content"}:
+        raise ValueError("Register Auth, Console, and Content for this environment first")
+    clients = (
+        auth_client_bindings(
+            auth_state, issuer=f"https://{by_name['auth']}", realm="realm" in by_name
         )
+        if auth_state is not None
+        else {}
+    )
     values = lookup_password_file(environment)
     bindings = {
         "auth": {
@@ -82,23 +143,15 @@ def environment_values(
             ),
         },
         "console": {"SESSION_SECRET": values["console"], "TRUST_PROXY": "1"},
-        "realm": {
+    }
+    if "realm" in by_name:
+        bindings["realm"] = {
             "ACCESS_GRANT_SECRET": values["protected"],
             "VISITOR_STATS_SECRET": values["visitor"],
             "TRUST_PROXY": "1",
-        },
-    }
-    if auth_state:
-        state = json.loads(auth_state.read_text(encoding="utf-8"))
-        if state["issuer"] != f"https://{by_name['auth']}":
-            raise ValueError("Auth bootstrap file belongs to another environment")
-        for name, prefix in (("console", "AUTH_OIDC_CLIENT"), ("realm", "CONTENT_SERVICE_CLIENT")):
-            client = state["clients"][name]
-            for field in ("id", "secret"):
-                value = client[field]
-                if not isinstance(value, str) or not value or any(ch.isspace() for ch in value):
-                    raise ValueError("Invalid Auth client credential")
-                bindings[name][f"{prefix}_{field.upper()}"] = value
+        }
+    for name, entries in clients.items():
+        bindings.setdefault(name, {}).update(entries)
     for name, entries in bindings.items():
         update_environment(CONFIG / "env" / f"{name}-{environment}.env", entries)
 
@@ -140,7 +193,9 @@ def main() -> None:
     try:
         registrations = load_registry(CONFIG / "sites.json").sites
         environment_values(registrations, args.environment, args.auth_state)
-        seed_empty(args.environment)
+        realm = registrations.get("realm")
+        if realm is not None and args.environment in realm.targets:
+            seed_empty(args.environment)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"Web environment setup failed: {error}\n")
     print(f"Initialized Web environment: {args.environment}")

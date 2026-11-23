@@ -9,7 +9,7 @@ export function proxy(request: NextRequest) {
   if (isControlApi) {
     const hasSession = Boolean(request.cookies.get(SESSION_COOKIE)?.value);
     if (!hasSession) {
-      return NextResponse.json({ ok: false, error: { message: 'Unauthorized' } }, { status: 401 });
+      return NextResponse.json({ ok: false, error: { message: '请先登录。' } }, { status: 401 });
     }
   }
 
@@ -19,5 +19,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|api/control/assets$).*)'],
 };

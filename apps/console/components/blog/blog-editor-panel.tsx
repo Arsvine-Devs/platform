@@ -5,7 +5,7 @@ import { CheckCircle2, FilePenLine, PlusCircle } from 'lucide-react';
 import { BLOG_LOCALES, getLocaleLabel, type BlogLocale } from './blog-locale-labels';
 import type { BlogAccessMode } from '@/lib/admin-api/contracts';
 import { AsyncAction } from '@/components/admin/blocks';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -38,11 +38,15 @@ type BlogEditorPanelProps = {
   localeStates: Array<{ locale: BlogLocale; hasDraft: boolean; isPublished: boolean }>;
   onChange: <K extends keyof BlogFormState>(key: K, value: BlogFormState[K]) => void;
   publishing: boolean;
-  batchPublishing: boolean;
+  withdrawing: boolean;
+  busy: boolean;
   savingDraft: boolean;
   draftCount: number;
+  canPublish: boolean;
+  hasSavedRevision: boolean;
+  isPublished: boolean;
   onSaveDraft: () => void;
-  onPublishAllDrafts: () => void;
+  onUnpublish: () => void;
   onSelectLocale: (locale: BlogLocale) => void;
   onPublish: () => void;
 };
@@ -66,15 +70,18 @@ export default function BlogEditorPanel({
   localeStates,
   onChange,
   publishing,
-  batchPublishing,
+  withdrawing,
+  busy,
   savingDraft,
   draftCount,
+  canPublish,
+  hasSavedRevision,
+  isPublished,
   onSaveDraft,
-  onPublishAllDrafts,
+  onUnpublish,
   onSelectLocale,
   onPublish,
 }: BlogEditorPanelProps) {
-  const { locale: uiLocale, t } = useI18n();
   return (
     <aside className="grid content-start gap-4" aria-label={t('blog.settings')}>
       <section className="rounded-2xl border bg-card p-5 shadow-sm sm:p-6">
@@ -91,7 +98,7 @@ export default function BlogEditorPanel({
         </div>
         <FieldGroup>
           <Field>
-            <FieldLabel htmlFor="blog-slug">Slug</FieldLabel>
+            <FieldLabel htmlFor="blog-slug">文章路径</FieldLabel>
             <Input
               id="blog-slug"
               value={form.slug}
@@ -102,7 +109,7 @@ export default function BlogEditorPanel({
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
-              <FieldLabel htmlFor="blog-date">{t('common.updated')}</FieldLabel>
+              <FieldLabel htmlFor="blog-date">发布日期</FieldLabel>
               <Input
                 id="blog-date"
                 type="date"
@@ -182,7 +189,7 @@ export default function BlogEditorPanel({
                 className="min-h-10 justify-start gap-2"
                 onClick={() => onSelectLocale(state.locale)}
               >
-                <span>{getLocaleLabel(state.locale, uiLocale)}</span>
+                <span>{getLocaleLabel(state.locale)}</span>
                 <span className="inline-flex items-center gap-1 text-[11px] opacity-80">
                   <StatusIcon className="size-3.5" aria-hidden="true" />
                   {statusLabel}
@@ -202,7 +209,7 @@ export default function BlogEditorPanel({
                 <SelectValue>
                   {(value) =>
                     value
-                      ? `${value} · ${getLocaleLabel(value as BlogLocale, uiLocale)}`
+                      ? `${value} · ${getLocaleLabel(value as BlogLocale)}`
                       : t('blog.currentLocale')
                   }
                 </SelectValue>
@@ -210,7 +217,7 @@ export default function BlogEditorPanel({
               <SelectContent>
                 {BLOG_LOCALES.map((locale) => (
                   <SelectItem key={locale} value={locale}>
-                    {locale} · {getLocaleLabel(locale, uiLocale)}
+                    {locale} · {getLocaleLabel(locale)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -226,7 +233,7 @@ export default function BlogEditorPanel({
                 <SelectValue placeholder={t('blog.originCurrent')}>
                   {(value) =>
                     value
-                      ? `${value} · ${getLocaleLabel(value as BlogLocale, uiLocale)}`
+                      ? `${value} · ${getLocaleLabel(value as BlogLocale)}`
                       : t('blog.originCurrent')
                   }
                 </SelectValue>
@@ -235,7 +242,7 @@ export default function BlogEditorPanel({
                 <SelectItem value="">{t('blog.originCurrent')}</SelectItem>
                 {BLOG_LOCALES.filter((locale) => locale !== form.locale).map((locale) => (
                   <SelectItem key={locale} value={locale}>
-                    {locale} · {getLocaleLabel(locale, uiLocale)}
+                    {locale} · {getLocaleLabel(locale)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -252,36 +259,40 @@ export default function BlogEditorPanel({
         <div className="mt-4 grid gap-2">
           <AsyncAction
             type="button"
-            className="min-h-11 w-full"
-            busy={publishing}
-            busyLabel={t('blog.publishing')}
-            onClick={onPublish}
-          >
-            {t('blog.publishVariant')}
-          </AsyncAction>
-          <AsyncAction
-            type="button"
             variant="outline"
             className="min-h-11 w-full"
-            busy={batchPublishing}
-            busyLabel={t('blog.batchPublishing')}
-            disabled={draftCount === 0}
-            onClick={onPublishAllDrafts}
+            busy={savingDraft}
+            disabled={busy}
+            busyLabel={t('blog.savingDraft')}
+            onClick={onSaveDraft}
           >
-            {t('blog.publishArticle', { count: draftCount })}
+            {t('blog.saveDraft')}
           </AsyncAction>
-          <div className="pt-2">
+          {canPublish && (
+            <AsyncAction
+              type="button"
+              className="min-h-11 w-full"
+              busy={publishing}
+              disabled={busy || !hasSavedRevision}
+              busyLabel={t('blog.publishing')}
+              onClick={onPublish}
+            >
+              {t('blog.publishDraft')}
+            </AsyncAction>
+          )}
+          {canPublish && isPublished && (
             <AsyncAction
               type="button"
               variant="outline"
-              className="min-h-10"
-              busy={savingDraft}
-              busyLabel={t('blog.savingDraft')}
-              onClick={onSaveDraft}
+              className="min-h-11 w-full"
+              busy={withdrawing}
+              disabled={busy}
+              busyLabel={t('blog.withdrawing')}
+              onClick={onUnpublish}
             >
-              {t('blog.saveDraft')}
+              {t('blog.withdraw')}
             </AsyncAction>
-          </div>
+          )}
         </div>
         <p className="mt-4 text-xs leading-5 text-muted-foreground">{t('blog.publishHint')}</p>
       </section>

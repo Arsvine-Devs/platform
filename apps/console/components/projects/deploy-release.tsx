@@ -24,6 +24,9 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import type { WebBuild, WebEnvironment } from '@/lib/web-ops';
 import styles from './operations.module.css';
 
+const selectBuild = '选择已成功的构建';
+const submitting = '正在提交部署请求…';
+
 export function DeployRelease({
   project,
   environment,
@@ -72,14 +75,14 @@ export function DeployRelease({
       });
       const payload = await response.json();
       if (!response.ok) {
-        setNotice(payload.error ?? 'The deployment request failed.');
+        setNotice(payload.error ?? '提交部署请求失败。');
         return;
       }
       setOpen(false);
-      setNotice('Deployment queued. Progress appears in the deployment history.');
+      setNotice('部署已排队。可在部署记录中查看进度。');
       startRefresh(() => router.refresh());
     } catch {
-      setNotice('Connection interrupted. Check the deployment history before retrying.');
+      setNotice('连接中断。请查看部署记录，确认请求是否已提交。');
     } finally {
       submission.current = false;
       setPending(false);
@@ -88,7 +91,7 @@ export function DeployRelease({
 
   if (!builds.length) {
     return (
-      <p className={styles.subtle}>No eligible builds. Run the Web builds workflow in GitHub.</p>
+      <p className={styles.subtle}>没有可部署的构建。请在 GitHub 上运行 Web builds 工作流。</p>
     );
   }
 
@@ -97,12 +100,12 @@ export function DeployRelease({
       <Select
         value={selected}
         onValueChange={(value) => setSelected(typeof value === 'string' ? value : null)}
-        placeholder="Choose a successful build"
+        placeholder={selectBuild}
       >
-        <SelectLabel>Build</SelectLabel>
+        <SelectLabel>构建</SelectLabel>
         <SelectTrigger className={styles.selectTrigger}>
           <SelectValue>
-            {build ? `${build.branch} · ${build.commit.slice(0, 8)}` : 'Choose a successful build'}
+            {build ? `${build.branch} · ${build.commit.slice(0, 8)}` : selectBuild}
           </SelectValue>
           <ChevronDown aria-hidden="true" size={16} />
         </SelectTrigger>
@@ -117,7 +120,7 @@ export function DeployRelease({
       <div className={styles.actions}>
         {environment === 'preview' ? (
           <Button className="min-h-11" disabled={!build || running || busy} onClick={deploy}>
-            {pending ? 'Requesting deployment…' : 'Deploy preview'}
+            {pending ? submitting : '部署到预览环境'}
           </Button>
         ) : (
           <AlertDialog
@@ -130,34 +133,34 @@ export function DeployRelease({
               className={buttonVariants({ className: 'min-h-11' })}
               disabled={!build || running || busy}
             >
-              Deploy to production
+              部署到生产环境
             </AlertDialogTrigger>
             <AlertDialogBackdrop className={styles.backdrop} />
             <AlertDialogContent className={styles.dialog}>
               <AlertDialogTitle className="text-lg font-semibold">
-                Deploy to production?
+                部署到生产环境？
               </AlertDialogTitle>
               <AlertDialogDescription className={styles.subtle}>
-                Publish commit {build?.commit.slice(0, 8)} to {hostname}.
+                将提交 {build?.commit.slice(0, 8)} 部署到 {hostname}。
               </AlertDialogDescription>
               <div className={styles.actions}>
                 <AlertDialogClose
                   className={buttonVariants({ variant: 'outline', className: 'min-h-11' })}
                   disabled={pending}
                 >
-                  Cancel
+                  取消
                 </AlertDialogClose>
                 <Button className="min-h-11" disabled={!build || running || busy} onClick={deploy}>
-                  {pending ? 'Requesting deployment…' : 'Deploy'}
+                  {pending ? submitting : '确认部署'}
                 </Button>
               </div>
-              <p role="status">{open ? (pending ? 'Requesting deployment…' : notice) : ''}</p>
+              <p role="status">{open ? (pending ? submitting : notice) : ''}</p>
             </AlertDialogContent>
           </AlertDialog>
         )}
         {build && (
           <a className={styles.actionLink} href={build.url}>
-            View build
+            查看构建
           </a>
         )}
         {build && liveCommit && liveCommit !== build.commit && (
@@ -165,11 +168,11 @@ export function DeployRelease({
             className={styles.actionLink}
             href={`https://github.com/${repository}/compare/${liveCommit}...${build.commit}`}
           >
-            Compare to live
+            与当前版本比较
           </a>
         )}
       </div>
-      <p role="status">{!open ? (pending ? 'Requesting deployment…' : notice) : ''}</p>
+      <p role="status">{!open ? (pending ? submitting : notice) : ''}</p>
     </div>
   );
 }

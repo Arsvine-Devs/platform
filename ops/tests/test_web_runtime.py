@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -207,7 +208,14 @@ class RuntimeTest(unittest.TestCase):
     def test_preview_origin_environment_and_firewall_only_grant_same_environment_dependencies(
         self,
     ):
-        from arsvine_ops.web.host import CONTROLLER, GATEWAY, firewall, origin_environment
+        from arsvine_ops.web.host import (
+            CONTROLLER,
+            GATEWAY,
+            GRAFANA,
+            METRICS,
+            firewall,
+            origin_environment,
+        )
 
         self.registry.write_text(json.dumps({"sites": dependency_sites()}), encoding="utf-8")
         sites = load_registry(self.registry).sites
@@ -221,9 +229,11 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(values["CONTENT_ORIGIN"], "https://content-preview.example.com")
         self.assertEqual(values["AUTH_INTERNAL_ORIGIN"], "http://127.0.0.1:12003")
         self.assertEqual(values["AUTH_ORIGIN"], "https://auth-preview.example.com")
-        accounts = [CONTROLLER, GATEWAY] + [
-            site.user(environment) for site in sites.values() for environment in site.targets
-        ]
+        accounts = (
+            [CONTROLLER, GATEWAY]
+            + [site.user(environment) for site in sites.values() for environment in site.targets]
+            + [METRICS, GRAFANA]
+        )
         uids = {account: index for index, account in enumerate(accounts, start=1000)}
         rules = firewall(sites, uids.__getitem__, origin_only=True)
         permission = (
@@ -392,6 +402,27 @@ class RuntimeTest(unittest.TestCase):
         self.registry.write_text(json.dumps({"sites": rows}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Realm production"):
             load_registry(self.registry)
+
+    def test_media_origins_hide_staging_dotfiles(self):
+        rows = dependency_sites()
+        rows.append(
+            dict(
+                SITE,
+                id="ripple",
+                media="ripple",
+                runtime="static",
+                production={"hostname": "ripple.example.com"},
+                preview={"hostname": "ripple-preview.example.com", "accessAudience": AUDIENCE},
+            )
+        )
+        self.registry.write_text(json.dumps({"sites": rows}), encoding="utf-8")
+        sites = load_registry(self.registry).sites
+        rendered = caddyfile(sites, asset_hostname="cdn.example.com")
+        for host in ("realm-preview.example.com", "ripple-preview.example.com", "cdn.example.com"):
+            with self.subTest(host=host):
+                block = rendered.split(f"https://{host}:8080 {{\n", 1)[1].split("\n}\n", 1)[0]
+                media = block.split("handle_path /media/* {", 1)[1].split("\n  }", 1)[0]
+                self.assertIn("hide .*", media)
 
     def test_conflicting_dns_does_not_change_the_tunnel_or_records(self):
         calls = []
@@ -600,6 +631,10 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(active_id(directory), first["id"])
         self.assertEqual(controller.receipt(first["id"])["status"], "ready")
         self.assertEqual(controller.receipt(second["id"])["status"], "failed")
+        self.assertEqual(
+            controller.receipt(second["id"])["error"],
+            "Site did not pass the local readiness check",
+        )
         self.assertEqual(controller.receipt(first["id"])["actor"], "user-42")
         self.assertFalse((directory / "releases" / second["id"]).exists())
         self.assertEqual(unit.call_count, 3)
@@ -621,24 +656,146 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(change_unit.call_args.args[-1], "stop")
         self.assertFalse((directory / "releases" / third["id"]).exists())
 
+    @unittest.skipUnless(os.name == "posix", "Uses POSIX release symlinks")
+    def test_reports_service_restart_failure_without_command_output(self):
+        (self.site.directory("production", self.path) / "releases").mkdir(parents=True)
+        (self.path / "staging").mkdir()
+        (self.path / "controller").mkdir()
+
+        class GitHub:
+            def download(self, site, environment, run_id, commit, destination):
+                build(destination)
+
+        controller = Controller(self.sites, self.path, GitHub())
+        release = controller.enqueue(
+            {
+                "project": "app",
+                "environment": "production",
+                "runId": 1,
+                "commit": COMMIT,
+                "actor": "operator",
+            }
+        )
+        with patch(
+            "arsvine_ops.web.controller.change_unit",
+            side_effect=[subprocess.CalledProcessError(1, "systemctl", stderr="sensitive"), None],
+        ):
+            controller.deploy(release)
+        self.assertEqual(
+            controller.receipt(release["id"])["error"], "Site service could not be restarted"
+        )
+
+    @unittest.skipUnless(os.name == "posix", "Uses systemd and Polkit on Linux")
+    def test_release_authority_loads_dbus_configuration_only_when_polkit_is_inactive(self):
+        from arsvine_ops.web import host
+
+        unit = "arsvine-web-app-production.service"
+        identity = {"controller_uid": 980, "controller_gid": 981}
+        with (
+            patch.object(
+                host,
+                "run",
+                side_effect=[subprocess.CalledProcessError(3, "systemctl"), None, None, None],
+            ) as run,
+            patch.object(subprocess, "Popen") as popen,
+        ):
+            subject = popen.return_value.__enter__.return_value
+            subject.pid = os.getpid()
+            host.ensure_release_authority(unit, **identity)
+            popen.assert_called_once_with(
+                ["/usr/bin/sleep", "15"], user=980, group=981, extra_groups=()
+            )
+            subject.terminate.assert_called_once_with()
+        commands = [call.args for call in run.call_args_list]
+        self.assertEqual(
+            commands[:3],
+            [
+                ("/usr/bin/systemctl", "is-active", "--quiet", "polkit.service"),
+                ("/usr/bin/systemctl", "reload", "dbus.service"),
+                ("/usr/bin/systemctl", "start", "polkit.service"),
+            ],
+        )
+        self.assertEqual(commands[3][0], "/usr/bin/pkcheck")
+        self.assertRegex(commands[3][4], rf"^{os.getpid()},\d+,980$")
+        self.assertEqual(commands[3][5:], ("--detail", "unit", unit, "--detail", "verb", "restart"))
+
+        with patch.object(host, "run") as run, patch.object(subprocess, "Popen") as popen:
+            popen.return_value.__enter__.return_value.pid = os.getpid()
+            host.ensure_release_authority(unit, **identity)
+        self.assertEqual([call.args for call in run.call_args_list], [commands[0], commands[3]])
+
+    @unittest.skipUnless(os.name == "posix", "Uses POSIX production identities")
+    def test_media_ancestors_are_traversable_under_a_private_umask(self):
+        from arsvine_ops.web import host
+
+        previous_mask = os.umask(0o077)
+        try:
+            with (
+                patch.object(host, "STATE", self.path),
+                patch.object(os, "chown"),
+                patch.object(host.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=980)),
+            ):
+                host.provision_media_roots()
+        finally:
+            os.umask(previous_mask)
+        media = self.path / "media"
+        self.assertEqual(stat.S_IMODE(media.stat().st_mode), 0o711)
+        for environment in ("production", "preview"):
+            self.assertEqual(stat.S_IMODE((media / environment).stat().st_mode), 0o711)
+            self.assertEqual(stat.S_IMODE((media / environment / "public").stat().st_mode), 0o2750)
+
+    @unittest.skipUnless(os.name == "posix", "Uses systemd media group permissions")
+    def test_content_unit_joins_only_its_environment_media_group(self):
+        from arsvine_ops.web.host import node_unit
+
+        self.registry.write_text(json.dumps({"sites": dependency_sites()}), encoding="utf-8")
+        registry = load_registry(self.registry)
+        for environment, suffix in (("production", "live"), ("preview", "pr")):
+            unit = node_unit(registry.sites["content"], environment)
+            groups = [line for line in unit.splitlines() if line.startswith("SupplementaryGroups=")]
+            self.assertEqual(groups, [f"SupplementaryGroups=ars-web-media-{suffix}"])
+
+    @unittest.skipUnless(os.name == "posix", "Uses POSIX production identities")
+    def test_web_slice_allows_the_site_workers_a_warm_production_budget(self):
+        from arsvine_ops.web.host import shared_units
+
+        configuration = shared_units()["arsvine-web.slice"].splitlines()
+        self.assertIn("MemoryHigh=65%", configuration)
+        self.assertIn("MemoryMax=80%", configuration)
+
     @unittest.skipUnless(os.name == "posix", "Uses POSIX production identities")
     def test_origin_socket_and_unix_controller_have_restrictive_access(self):
-        from arsvine_ops.web.host import CONTROLLER, GATEWAY, TUNNEL, firewall, shared_units
+        from arsvine_ops.web.host import (
+            CONTROLLER,
+            GATEWAY,
+            GRAFANA,
+            METRICS,
+            TUNNEL,
+            firewall,
+            shared_units,
+        )
 
         identities = {
             CONTROLLER: 110,
             GATEWAY: 111,
             TUNNEL: 112,
+            METRICS: 115,
+            GRAFANA: 116,
             self.site.user("production"): 113,
         }
         # Production and preview get separate accounts, including a distinct suffix.
         identities[self.site.user("preview")] = 114
         self.assertNotEqual(self.site.user("production"), self.site.user("preview"))
         policy = firewall(self.sites, identities.__getitem__)
+        self.assertIn("dport 19190 meta skuid != { 0, 110, 116 } reject", policy)
+        self.assertIn("dport { 19191, 19192, 20241 } meta skuid != { 0, 115 } reject", policy)
         self.assertIn("tcp dport 8080 meta skuid != { 0, 110, 112 } reject", policy)
         self.assertIn("tcp dport { 12000, 12001 } meta skuid != { 0, 110, 111 } reject", policy)
         self.assertIn("meta skuid { 113, 114 } fib daddr type local reject", policy)
-        self.assertIn('iifname != "lo" tcp dport { 8080, 12000, 12001 } drop', policy)
+        self.assertIn(
+            'iifname != "lo" tcp dport { 8080, 12000, 12001, 19190, 19191, 19192, 19193, 20241 } drop',
+            policy,
+        )
         socket_unit = shared_units()["arsvine-web-controller.socket"]
         self.assertIn("SocketGroup=ars-web-console", socket_unit)
         self.assertIn("SocketMode=0660", socket_unit)
@@ -837,14 +994,21 @@ class RuntimeTest(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "Uses POSIX origin policy identities")
     def test_origin_only_runtime_does_not_install_connector_or_github_credentials(self):
-        from arsvine_ops.web.host import CONTROLLER, GATEWAY, firewall, shared_units
+        from arsvine_ops.web.host import (
+            CONTROLLER,
+            GATEWAY,
+            GRAFANA,
+            METRICS,
+            firewall,
+            shared_units,
+        )
 
         units = shared_units(origin_only=True)
         self.assertNotIn("arsvine-web-tunnel.service", units)
         controller = units["arsvine-web-controller.service"]
         self.assertIn("serve --origin-only", controller)
         self.assertNotIn("LoadCredential", controller)
-        identities = {CONTROLLER: 100, GATEWAY: 101}
+        identities = {CONTROLLER: 100, GATEWAY: 101, METRICS: 102, GRAFANA: 103}
         policy = firewall({}, identities.__getitem__, origin_only=True)
         self.assertIn("tcp dport 8080 meta skuid != { 0, 100 } reject", policy)
 

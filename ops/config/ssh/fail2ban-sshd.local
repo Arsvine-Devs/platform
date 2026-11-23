@@ -1,0 +1,9 @@
+[sshd]
+enabled = true
+backend = systemd
+filter = sshd[mode=normal, publickey=any, journalmatch="_SYSTEMD_UNIT=ssh.service"]
+port = 22
+findtime = 10m
+maxretry = 12
+bantime = 15m
+banaction = arsvine-ssh

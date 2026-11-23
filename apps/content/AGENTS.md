@@ -1,11 +1,7 @@
 # Content service scope
 
-- Read only the published-content PostgreSQL views with a dedicated role.
-- Public endpoints MUST NOT return protected title, excerpt, tags, variants, or
-  body content.
-- Protected variants require Auth JWT verification and the exact
-  `content:protected:read` scope.
-- Keep public requests independent of Auth. Apply no-store to Content responses.
-- Do not add a GitHub/repository read path or a compatibility fallback for the
-  retired content repository.
-- Run Content tests and typecheck after changes, then the root gate.
+- Own PostgreSQL authoring, working drafts, publication, visibility, and asset metadata.
+- Anonymous requests see published copies. Do not return protected titles, excerpts, tags, bodies or files to anonymous clients.
+- Verify Auth JWT issuer, Content audience, client ID, role and scopes for management requests. Protected reads require the exact `content:protected:read` machine grant and the current access group.
+- Apply no-store to API responses. Keep ordinary catalog and published media bytes on the static media route.
+- Run Content tests and typecheck after changes. Exercise the database integration suite with an isolated PostgreSQL database for changes to transactions or asset materialization.

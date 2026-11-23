@@ -3,7 +3,6 @@ export type ServiceOrigins = {
   readonly ripple: string;
   readonly console: string;
   readonly auth: string;
-  readonly api: string;
   readonly content: string;
   readonly status: string;
 };
@@ -51,13 +50,6 @@ export type SiteConfig = {
     readonly oauthResources: readonly string[];
     readonly passkeyRpId: string;
     readonly passkeyOrigin: string;
-    readonly healthLivePath: string;
-    readonly healthReadyPath: string;
-  };
-  readonly api: {
-    readonly origin: string;
-    readonly displayName: string;
-    readonly resource: string;
     readonly healthLivePath: string;
     readonly healthReadyPath: string;
   };

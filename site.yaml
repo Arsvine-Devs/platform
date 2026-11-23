@@ -12,13 +12,6 @@ services:
     health: /health/ready
     capabilities: [postgres, identity]
     build: { type: next, directory: apps/auth, package: "@arsvine/auth" }
-  - id: api
-    runtime: node
-    production: { branch: main, hostname: api.arsvine.com }
-    health: /health/ready
-    capabilities: [postgres, oidc]
-    build:
-      { type: workspace-node, directory: apps/api, package: "@arsvine/api" }
   - id: content
     runtime: node
     production: { branch: main, hostname: content.arsvine.com }

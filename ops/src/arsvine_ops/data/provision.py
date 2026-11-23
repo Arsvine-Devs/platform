@@ -19,14 +19,9 @@ CONFIG = Path("/etc/arsvine-web")
 ENVIRONMENTS = ("production", "preview")
 DATABASE_VARIABLES = {
     "auth": "AUTH_DATABASE_URL",
-    "api": "CORE_DATABASE_URL",
+    "content": "CONTENT_DATABASE_URL",
     "realm": "DATABASE_URL",
 }
-CONTENT_VIEWS = (
-    "realm_published_posts",
-    "realm_published_post_variants",
-    "realm_public_tweets",
-)
 VALKEY_UNIT = Path("/etc/systemd/system/arsvine-web-valkey.service")
 type DataSlot = tuple[str, str]
 
@@ -77,27 +72,25 @@ def atomic_write(path: Path, text: str, mode: int = 0o600, *, replace: bool = Tr
 
 
 def registered_slots(
-    path: Path, *, content_reader: bool = False
+    path: Path,
+    *,
+    project: str | None = None,
 ) -> tuple[dict[DataSlot, str], set[DataSlot]]:
+    registry = load_registry(path)
+    if project is not None and project not in registry.sites:
+        raise ValueError("Unknown data project")
     databases: dict[DataSlot, str] = {}
     caches: set[DataSlot] = set()
-    for site in load_registry(path).sites.values():
-        if site.runtime != "node" or (content_reader and site.id not in {"api", "content"}):
+    for site in registry.sites.values():
+        if site.runtime != "node" or (project is not None and site.id != project):
             continue
         for environment in site.targets:
             if "postgres" in site.local_services:
-                databases[site.id, environment] = (
-                    "CORE_DATABASE_URL"
-                    if site.id == "content"
-                    else DATABASE_VARIABLES.get(site.id, "DATABASE_URL")
-                )
-            if not content_reader and "valkey" in site.local_services:
+                databases[site.id, environment] = DATABASE_VARIABLES.get(site.id, "DATABASE_URL")
+            if project is None and "valkey" in site.local_services:
                 caches.add((site.id, environment))
-    for site, environment in databases:
-        if site == "content" and ("api", environment) not in databases:
-            raise ValueError(f"Content {environment} requires the same-environment API database")
-    if content_reader:
-        databases = {slot: key for slot, key in databases.items() if slot[0] == "content"}
+    if project is not None and not databases:
+        raise ValueError("Project has no registered PostgreSQL database")
     return databases, caches
 
 
@@ -159,87 +152,14 @@ def postgres_setup(identifier: str, password: str) -> None:
     commands = rf"""\getenv password ARS_WEB_DATABASE_PASSWORD
 SELECT 'CREATE ROLE {identifier} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{identifier}')\gexec
-ALTER ROLE {identifier} PASSWORD :'password';
+ALTER ROLE {identifier} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'password';
+ALTER ROLE {identifier} SET default_transaction_read_only = off;
 SELECT 'CREATE DATABASE {identifier} OWNER {identifier}'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{identifier}')\gexec
 REVOKE CONNECT, TEMPORARY ON DATABASE {identifier} FROM PUBLIC;
 GRANT CONNECT ON DATABASE {identifier} TO {identifier};
 """
     psql("-q", "-d", "postgres", input=commands, env=env)
-
-
-def postgres_content_reader(identifier: str, database: str, password: str) -> bool:
-    env = {**os.environ, "ARS_WEB_DATABASE_PASSWORD": password}
-    login = rf"""\getenv password ARS_WEB_DATABASE_PASSWORD
-BEGIN;
-SELECT 'CREATE ROLE {identifier}' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{identifier}')\gexec
-ALTER ROLE {identifier} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
-    NOREPLICATION NOBYPASSRLS PASSWORD :'password';
-ALTER ROLE {identifier} SET default_transaction_read_only = on;
-REVOKE ALL PRIVILEGES ON DATABASE {database} FROM {identifier};
-GRANT CONNECT ON DATABASE {database} TO {identifier};
-COMMIT;
-"""
-    psql("-q", "-d", "postgres", input=login, env=env)
-
-    names = ", ".join(f"'{name}'" for name in CONTENT_VIEWS)
-    views = ", ".join(f"public.{name}" for name in CONTENT_VIEWS)
-    privileges = f"""BEGIN;
-REVOKE ALL PRIVILEGES ON SCHEMA public FROM {identifier};
-GRANT USAGE ON SCHEMA public TO {identifier};
-REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM {identifier};
-REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM {identifier};
-DO $$
-DECLARE
-  view_count integer;
-  restricted_count integer;
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM pg_auth_members WHERE member = '{identifier}'::regrole
-  ) THEN
-    RAISE EXCEPTION 'Content login must not be a member of another role';
-  END IF;
-  SELECT count(*), count(*) FILTER (
-    WHERE c.relkind = 'v' AND c.relowner = '{database}'::regrole
-      AND coalesce(c.reloptions, ARRAY[]::text[]) @> ARRAY['security_barrier=true']
-      AND NOT (coalesce(c.reloptions, ARRAY[]::text[]) @> ARRAY['security_invoker=true'])
-  ) INTO view_count, restricted_count
-  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = 'public' AND c.relname IN ({names});
-
-  IF view_count NOT IN (0, {len(CONTENT_VIEWS)}) OR view_count <> restricted_count THEN
-    RAISE EXCEPTION 'Content views must be the full set of Core-owned security-barrier views';
-  END IF;
-  IF view_count = {len(CONTENT_VIEWS)} THEN
-    GRANT SELECT ON {views} TO {identifier};
-  END IF;
-
-  IF has_database_privilege('{identifier}', current_database(), 'CREATE,TEMP')
-    OR has_schema_privilege('{identifier}', 'public', 'CREATE')
-    OR EXISTS (
-      SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public'
-        AND CASE WHEN c.relkind IN ('r','p','v','m','f') THEN (
-          has_table_privilege('{identifier}', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-          OR has_any_column_privilege('{identifier}', c.oid, 'INSERT,UPDATE,REFERENCES')
-          OR (c.relname NOT IN ({names}) AND has_any_column_privilege('{identifier}', c.oid, 'SELECT'))
-        ) ELSE false END
-    )
-    OR EXISTS (
-      SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public' AND CASE WHEN c.relkind = 'S'
-        THEN has_sequence_privilege('{identifier}', c.oid, 'USAGE,SELECT,UPDATE') ELSE false END
-    )
-  THEN
-    RAISE EXCEPTION 'Content login has privileges outside its read-only views';
-  END IF;
-END
-$$;
-COMMIT;
-SELECT count(*) FROM pg_views WHERE schemaname = 'public' AND viewname IN ({names});
-"""
-    status = psql("-qAt", "-d", database, input=privileges, capture_output=True)
-    return status.stdout.strip() == str(len(CONTENT_VIEWS))
 
 
 def valkey_configuration(credentials: Mapping[str, str], caches: Set[DataSlot]) -> str:
@@ -309,15 +229,10 @@ def restore(directory: Path, selected: tuple[str, ...]) -> None:
             )
 
 
-def provision(registry: Path, *, content_reader: bool = False) -> None:
+def provision(registry: Path, *, project: str | None = None) -> None:
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         raise ValueError("Provisioning requires the VPS administrator")
-    databases, caches = registered_slots(registry, content_reader=content_reader)
-    if content_reader:
-        if not databases:
-            return
-        if not (CONFIG / "env").is_dir():
-            raise ValueError("Install the Web platform before provisioning Content readers")
+    databases, caches = registered_slots(registry, project=project)
     valkey = shutil.which("valkey-server") if caches else None
     if caches and not valkey:
         raise ValueError("Install valkey-server before provisioning")
@@ -334,29 +249,12 @@ def provision(registry: Path, *, content_reader: bool = False) -> None:
     credentials = get_credentials(databases, caches)
     changes: dict[DataSlot, dict[str, str]] = {slot: {} for slot in databases.keys() | caches}
     for (site, environment), key in databases.items():
-        if site == "content":
-            continue
         identifier = role(site, environment)
         password = credentials["postgres"][identifier]
         postgres_setup(identifier, password)
         changes[site, environment][key] = (
             f"postgresql://{identifier}:{quote(password)}@127.0.0.1:5432/{identifier}"
         )
-    for (site, environment), key in databases.items():
-        if site != "content":
-            continue
-        identifier = role(site, environment)
-        database = role("api", environment)
-        password = credentials["postgres"][identifier]
-        ready = postgres_content_reader(identifier, database, password)
-        changes[site, environment][key] = (
-            f"postgresql://{identifier}:{quote(password)}@127.0.0.1:5432/{database}"
-        )
-        if not ready:
-            print(
-                f"Content {environment} views pending Core migration. "
-                "Run provision --content-reader --apply after migration."
-            )
     for site, environment in caches:
         identifier = role(site, environment)
         password = credentials["valkey"][identifier]
@@ -409,14 +307,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--sites", type=Path, default=CONFIG / "sites.json")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument(
-        "--content-reader",
-        action="store_true",
-        help="Reconcile the registered Content readers and their same-environment Core DSNs only",
+        "--site",
+        help="Provision only the PostgreSQL databases registered for this project",
     )
     scope.add_argument(
         "--restore",
         type=Path,
-        help="Restore auth.dump, api.dump, and realm.dump into empty production databases",
+        help="Restore auth.dump, content.dump, and realm.dump into empty production databases",
     )
     parser.add_argument("--restore-site", choices=DATABASE_VARIABLES, action="append")
 
@@ -428,26 +325,24 @@ def command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         parser.error("--restore requires --apply")
     if not args.apply:
         try:
-            databases, caches = registered_slots(args.sites, content_reader=args.content_reader)
+            databases, caches = registered_slots(args.sites, project=args.site)
         except (ValueError, KeyError, OSError) as error:
             parser.exit(1, f"Read site registrations: {error}\n")
-        plan: dict[str, object] = {
-            "postgres_readers": {
-                role(site, environment): role("api", environment)
-                for site, environment in sorted(databases)
-                if site == "content"
-            },
-        }
-        if not args.content_reader:
-            plan["postgres"] = [role(*slot) for slot in sorted(databases) if slot[0] != "content"]
-            plan["valkey"] = [role(*slot) for slot in sorted(caches)]
-        print(json.dumps(plan, indent=2))
+        print(
+            json.dumps(
+                {
+                    "postgres": [role(*slot) for slot in sorted(databases)],
+                    "valkey": [role(*slot) for slot in sorted(caches)],
+                },
+                indent=2,
+            )
+        )
         return
     try:
         selected = tuple(args.restore_site or DATABASE_VARIABLES)
         if args.restore:
             check_restore_files(args.restore, selected)
-        provision(args.sites, content_reader=args.content_reader)
+        provision(args.sites, project=args.site)
         if args.restore:
             restore(args.restore, selected)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:

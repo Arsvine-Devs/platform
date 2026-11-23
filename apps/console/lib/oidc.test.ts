@@ -17,14 +17,15 @@ describe('normalizing the Console return path', () => {
 });
 
 describe('buildAuthorizationRequest', () => {
-  it('uses the source-controlled OAuth resource and callback', () => {
+  it('requests a rotating session for the configured resource and callback', async () => {
     vi.stubEnv('AUTH_OIDC_CLIENT_ID', 'console');
 
-    const { authorizationUrl } = buildAuthorizationRequest('/library');
+    const { authorizationUrl } = await buildAuthorizationRequest('/library');
 
     const url = new URL(authorizationUrl);
     expect(url.origin).toBe('https://auth.arsvine.com');
-    expect(url.searchParams.get('resource')).toBe('https://api.arsvine.com');
+    expect(url.searchParams.get('resource')).toBe('https://content.arsvine.com');
+    expect(url.searchParams.get('scope')?.split(' ')).toContain('offline_access');
     expect(url.searchParams.get('redirect_uri')).toBe('https://console.arsvine.com/auth/callback');
   });
 });

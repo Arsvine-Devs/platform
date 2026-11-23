@@ -43,13 +43,24 @@ export type WebObservation = {
   observedAt: string;
   environments: {
     environment: WebEnvironment;
-    ready: boolean;
+    origin: {
+      state: 'ready' | 'not_ready' | 'unavailable';
+      httpStatus: number | null;
+      latencyMs: number | null;
+    };
+    publicProbe: {
+      state: 'reachable' | 'access_required' | 'http_error' | 'unavailable' | 'not_checked';
+      httpStatus: number | null;
+      latencyMs: number | null;
+    };
+    traffic: WebTraffic;
     service: {
-      activeState: string;
+      activeState: string | null;
       restarts: number | null;
       memoryBytes: number | null;
     } | null;
     ingress: {
+      state: 'available' | 'unavailable';
       since: string;
       requests: number;
       errors5xx: number;
@@ -67,6 +78,33 @@ export type WebObservation = {
   }[];
 };
 
+type WebTraffic = {
+  state: 'available' | 'no_samples' | 'unavailable';
+  windowSeconds: number;
+  requests: number | null;
+  errors5xx: number | null;
+  p95Milliseconds: number | null;
+};
+
+export type WebInfrastructure = {
+  observedAt: string;
+  host: {
+    state: 'available' | 'no_samples' | 'unavailable';
+    cpuPercent: number | null;
+    memoryUsedBytes: number | null;
+    rootUsedBytes: number | null;
+    memoryTotalBytes: number | null;
+    rootTotalBytes: number | null;
+    load1: number | null;
+  };
+  gateway: { state: 'available' | 'no_samples' | 'unavailable' };
+  tunnel: {
+    state: 'available' | 'no_samples' | 'unavailable' | 'not_configured';
+    connections: number | null;
+    activeStreams: number | null;
+  };
+};
+
 type DeploymentRequest = {
   project: string;
   environment: WebEnvironment;
@@ -77,7 +115,7 @@ type DeploymentRequest = {
 
 export class WebOpsError extends Error {
   constructor(readonly status: number) {
-    super('The deployment service could not complete the request.');
+    super('部署服务未能完成请求。');
   }
 }
 
@@ -149,6 +187,21 @@ export async function observeWebProject(project: string) {
   const query = new URLSearchParams({ project });
   return (await socketRequest<{ observation: WebObservation }>(`/v1/observation?${query}`))
     .observation;
+}
+
+export async function observeWebInfrastructure() {
+  return (await socketRequest<{ infrastructure: WebInfrastructure }>('/v1/infrastructure'))
+    .infrastructure;
+}
+
+export function grafanaUrl() {
+  const value = readEnv('WEB_GRAFANA_URL');
+  const url = value ? URL.parse(value) : null;
+  if (!url || url.username || url.password) return null;
+  if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
+    return url.href;
+  }
+  return null;
 }
 
 export async function requestDeployment(body: DeploymentRequest) {

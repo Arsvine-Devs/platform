@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const returnTo = normalizeReturnTo(request.nextUrl.searchParams.get('returnTo'));
-  const { state, authorizationUrl } = buildAuthorizationRequest(returnTo);
+  const { state, authorizationUrl } = await buildAuthorizationRequest(returnTo);
   const response = NextResponse.redirect(authorizationUrl);
   response.cookies.set(OIDC_STATE_COOKIE, sealState(state), {
     httpOnly: true,

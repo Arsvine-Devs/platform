@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
 
   try {
     console.info('[oidc/callback] exchanging authorization code');
-    const tokens = await exchangeAuthorizationCode(code, state);
+    const tokens = await exchangeAuthorizationCode(request.nextUrl.searchParams, state);
     console.info('[oidc/callback] authorization code exchanged', { role: tokens.role });
     const created = await createOidcSession(tokens);
     console.info('[oidc/callback] console session created', { role: created.session.role });

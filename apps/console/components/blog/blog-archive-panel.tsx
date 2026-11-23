@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import { BLOG_LOCALES, getLocaleLabel, type BlogLocale } from './blog-locale-labels';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 export type { BlogIndexItem } from '@/lib/admin-api/contracts';
 
@@ -37,7 +37,7 @@ function getDateGroupKey(value: string, granularity: DateGranularity) {
   return value.slice(0, 7);
 }
 
-function formatDateGroupLabel(key: string, granularity: DateGranularity, locale: string) {
+function formatDateGroupLabel(key: string, granularity: DateGranularity) {
   const date = new Date(
     granularity === 'year'
       ? `${key}-01-01T00:00:00+08:00`
@@ -45,7 +45,7 @@ function formatDateGroupLabel(key: string, granularity: DateGranularity, locale:
         ? `${key}T00:00:00+08:00`
         : `${key}-01T00:00:00+08:00`,
   );
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric',
     ...(granularity !== 'year' ? { month: 'long' } : {}),
     ...(granularity === 'day' ? { day: 'numeric' } : {}),
@@ -70,7 +70,6 @@ export default function BlogArchivePanel({
   onSelect,
   onCreate,
 }: BlogArchivePanelProps) {
-  const { locale: uiLocale, t } = useI18n();
   const [granularity, setGranularity] = useState<DateGranularity>('month');
   const selectedSlug = selectedKey.split(':')[0];
 
@@ -80,14 +79,14 @@ export default function BlogArchivePanel({
       const key = getDateGroupKey(item.date, granularity);
       const current = grouped.get(key) ?? {
         key,
-        label: formatDateGroupLabel(key, granularity, uiLocale),
+        label: formatDateGroupLabel(key, granularity),
         items: [],
       };
       current.items.push(item);
       grouped.set(key, current);
     }
     return [...grouped.values()].sort((left, right) => right.key.localeCompare(left.key));
-  }, [granularity, items, uiLocale]);
+  }, [granularity, items]);
 
   return (
     <section className="flex min-h-0 flex-col gap-4" aria-label={t('blog.archive')}>
@@ -192,7 +191,7 @@ export default function BlogArchivePanel({
                               variant={selectedKey === key ? 'default' : 'outline'}
                               onClick={() => onSelect(item, locale)}
                             >
-                              {getLocaleLabel(locale, uiLocale)}
+                              {getLocaleLabel(locale)}
                             </Button>
                           );
                         })}

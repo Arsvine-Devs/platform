@@ -13,9 +13,24 @@ STATE = Path("/var/lib/arsvine-web")
 GATEWAY_STATE = STATE.with_name("arsvine-web-gateway")
 SOCKET = Path("/run/arsvine-web/control.sock")
 ORIGIN_PORT = 8080
+PROMETHEUS_PORT = 19190
+NODE_METRICS_PORT = 19191
+CADDY_METRICS_PORT = 19192
+GRAFANA_PORT = 19193
+TUNNEL_METRICS_PORT = 20241
 ENVIRONMENTS = ("production", "preview")
 LOCAL_SERVICES = {"postgres": 5432, "valkey": 6379}
-RESERVED_PORTS = {10443, 10480, 15080, 15081, 20241}
+RESERVED_PORTS = {
+    10443,
+    10480,
+    15080,
+    15081,
+    PROMETHEUS_PORT,
+    NODE_METRICS_PORT,
+    CADDY_METRICS_PORT,
+    GRAFANA_PORT,
+    TUNNEL_METRICS_PORT,
+}
 SITE_ID = r"[a-z][a-z0-9-]{0,23}"
 
 
@@ -245,6 +260,9 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
         f"    root {storage.as_posix()}",
         "  }",
         "  admin unix//run/arsvine-web-gateway/admin.sock",
+        "  metrics {",
+        "    per_host",
+        "  }",
         "  servers {",
         "    protocols h1 h2",
         "    strict_sni_host on",
@@ -268,6 +286,33 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
             )
             if target.access_audience:
                 lines.append('  header Cache-Control "private, no-store"')
+            if site.id == "console":
+                lines.extend(
+                    (
+                        "  @asset_upload {",
+                        "    method POST",
+                        "    path /api/control/assets",
+                        "  }",
+                        "  @ordinary_request not {",
+                        "    method POST",
+                        "    path /api/control/assets",
+                        "  }",
+                        "  request_body @asset_upload {",
+                        "    max_size 32MiB",
+                        "  }",
+                        "  request_body @ordinary_request {",
+                        "    max_size 4MiB",
+                        "  }",
+                    )
+                )
+            if site.id == "content":
+                lines.extend(
+                    (
+                        "  request_body /v1/admin/assets {",
+                        "    max_size 32MiB",
+                        "  }",
+                    )
+                )
             if site.media == "ripple":
                 lines.extend(
                     (
@@ -281,6 +326,7 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
             lines.extend(
                 (
                     "  log_append <path {http.request.uri.path}",
+                    "  log_append origin {http.vars.arsvine_observed_host}",
                     "  log_append <cf_ray {http.request.header.Cf-Ray}",
                     "  log_append request_id {http.response.header.X-Request-Id}",
                     "  log {",
@@ -305,6 +351,8 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
                 site.media == "ripple" and environment == "preview"
             ):
                 lines.append("  handle_path /media/* {")
+                if site.media == "realm":
+                    lines.append('    header /content/* Cache-Control "no-store"')
                 ripple_target = (
                     ripple.targets.get(environment) if ripple and site.media == "realm" else None
                 )
@@ -330,7 +378,9 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
                 lines.extend(
                     (
                         f"    root * {state}/media/{environment}/public",
-                        "    file_server",
+                        "    file_server {",
+                        "      hide .*",
+                        "    }",
                         "  }",
                     )
                 )
@@ -338,14 +388,30 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
                 lines.extend(
                     (
                         "  handle /api/music {",
-                        f"    root * {state}/media/{environment}/public",
-                        '    header Content-Type "application/json; charset=utf-8"',
-                        '    header Cache-Control "no-store"',
-                        "    rewrite * /ripple/music.json",
-                        "    file_server",
-                        "  }",
+                        "    route {",
+                        '      header Cache-Control "no-store"',
+                        "      @unsupported not method GET HEAD",
+                        "      respond @unsupported 405",
                     )
                 )
+                content = sites.get("content")
+                dependency = content.targets.get(environment) if content is not None else None
+                if dependency is None or dependency.port is None:
+                    lines.append("      respond 503")
+                else:
+                    lines.extend(
+                        (
+                            "      rewrite * /v1/music/ripple",
+                            f"      reverse_proxy 127.0.0.1:{dependency.port} {{",
+                            f"        header_up X-Forwarded-Host {dependency.hostname}",
+                            "        header_up X-Forwarded-Proto https",
+                            "        header_up -Authorization",
+                            "        header_up -Cookie",
+                            "        header_up -CF-Access-Jwt-Assertion",
+                            "      }",
+                        )
+                    )
+                lines.extend(("    }", "  }"))
             lines.append("  handle {")
             if site.runtime == "static":
                 lines.extend(
@@ -404,6 +470,7 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
                 '      header @catalog Cache-Control "no-store"',
                 r"      @fingerprinted path_regexp fingerprinted \.[0-9a-f]{8,64}\.(avif|bmp|css|flac|gif|ico|jpe?g|js|m4a|mp[34]|ogg|opus|png|svg|wav|webm|webp|woff2?)$",
                 '      header @fingerprinted Cache-Control "public, max-age=31536000, immutable"',
+                '      header /content/* Cache-Control "no-store"',
                 f"      root * {state}/media/production/public",
                 "      file_server {",
                 "        hide .*",
@@ -419,4 +486,44 @@ def caddyfile(sites, *, asset_hostname=None, state=STATE):
     lines.extend(
         (f"https://:{ORIGIN_PORT} {{", "  bind 127.0.0.1", "  tls internal", "  respond 404", "}")
     )
+    lines.extend(
+        (
+            f"http://127.0.0.1:{CADDY_METRICS_PORT} {{",
+            "  bind 127.0.0.1",
+            "  route {",
+            "    metrics /metrics",
+            "    respond 404",
+            "  }",
+            "}",
+        )
+    )
     return "\n".join(lines) + "\n"
+
+
+def caddy_observed_config(config, sites, asset_hostname=None):
+    """Name exactly one outer Caddy route per registered hostname for scrape counting."""
+    configured = {
+        host
+        for site in sites.values()
+        for target in site.targets.values()
+        for host in (target.hostname, *target.redirect_aliases)
+    }
+    if asset_hostname:
+        configured.add(asset_hostname)
+    seen: set[str] = set()
+    for server in config["apps"]["http"]["servers"].values():
+        for route in server.get("routes", []):
+            names = {
+                host for condition in route.get("match", []) for host in condition.get("host", [])
+            }
+            if not names.intersection(configured):
+                continue
+            if not names <= configured or names.intersection(seen) or not route.get("handle"):
+                raise ValueError("Caddy must have exactly one outer route per registered hostname")
+            route["handle"].insert(
+                0, {"handler": "vars", "arsvine_observed_host": "{http.request.host}"}
+            )
+            seen.update(names)
+    if seen != configured:
+        raise ValueError("Caddy observation routes do not match the registered origins")
+    return config

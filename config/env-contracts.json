@@ -3,47 +3,29 @@
   "entries": [
     {
       "key": "PORT",
-      "services": ["api", "content"],
-      "exampleFiles": ["apps/api/.env.example", "apps/content/.env.example"],
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
       "requiredness": "optional",
       "secret": false,
       "format": "decimal TCP port, 1-65535",
-      "example": "3001",
+      "example": "3002",
       "scopes": ["local", "self-hosted"],
-      "usedBy": ["apps/api/src/index.ts", "apps/content/src/index.ts"],
+      "usedBy": ["apps/content/src/index.ts"],
       "description": "Local or self-hosted service listen port.",
-      "failureBehavior": "Defaults to 3001 for API and 3002 for Content; Vercel supplies its own port."
+      "failureBehavior": "Content listens on port 3002 for local runs."
     },
     {
       "key": "HOST",
-      "services": ["api", "content"],
-      "exampleFiles": ["apps/api/.env.example", "apps/content/.env.example"],
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
       "requiredness": "optional",
       "secret": false,
       "format": "bind hostname or IP",
       "example": "0.0.0.0",
       "scopes": ["local", "self-hosted"],
-      "usedBy": ["apps/api/src/index.ts", "apps/content/src/index.ts"],
+      "usedBy": ["apps/content/src/index.ts"],
       "description": "Local or self-hosted service bind address.",
       "failureBehavior": "Defaults to 0.0.0.0."
-    },
-    {
-      "key": "CORE_DATABASE_URL",
-      "services": ["api", "content"],
-      "exampleFiles": ["apps/api/.env.example", "apps/content/.env.example"],
-      "requiredness": "required",
-      "secret": true,
-      "format": "PostgreSQL connection URL, with TLS required for hosted databases",
-      "example": "postgresql://user:password@host/database?sslmode=require",
-      "scopes": ["local", "preview", "production"],
-      "usedBy": [
-        "apps/api/src/server.ts",
-        "apps/content/src/content.ts",
-        "packages/core-db/src/index.ts",
-        "apps/api/scripts/migrate-core.mjs"
-      ],
-      "description": "Core PostgreSQL connection. Use the authoring role for API and a separate published-view reader for Content.",
-      "failureBehavior": "Core writes or published reads for the affected service are unavailable."
     },
     {
       "key": "AUTH_DATABASE_URL",
@@ -189,9 +171,8 @@
     },
     {
       "key": "ARS_WEB_ORIGINS",
-      "services": ["api", "auth", "console", "content"],
+      "services": ["auth", "console", "content"],
       "exampleFiles": [
-        "apps/api/.env.example",
         "apps/auth/.env.example",
         "apps/console/.env.example",
         "apps/content/.env.example"
@@ -204,6 +185,97 @@
       "usedBy": ["packages/site-config/src/index.mjs"],
       "description": "Runtime site origins generated from the approved deployment environment.",
       "failureBehavior": "Uses the registered production origins in the absence of overrides. Invalid inputs fail configuration."
+    },
+    {
+      "key": "CONTENT_DATABASE_URL",
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
+      "requiredness": "required",
+      "secret": true,
+      "format": "PostgreSQL URL",
+      "example": "postgresql://content:password@127.0.0.1/arsvine_content",
+      "scopes": ["local", "preview", "production"],
+      "usedBy": ["packages/core-db/src/db.ts"],
+      "description": "Content database, using its environment-specific writer role.",
+      "failureBehavior": "The affected Content operation is unavailable."
+    },
+    {
+      "key": "CONTENT_ASSET_ROOT",
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
+      "requiredness": "required",
+      "secret": false,
+      "format": "absolute path",
+      "example": "/var/lib/arsvine-web/media/production/content-private",
+      "scopes": ["local", "preview", "production"],
+      "usedBy": ["packages/core-db/src/assets.ts"],
+      "description": "Private asset bytes and upload staging directory.",
+      "failureBehavior": "The affected Content operation is unavailable."
+    },
+    {
+      "key": "CONTENT_PUBLIC_ASSET_ROOT",
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
+      "requiredness": "required",
+      "secret": false,
+      "format": "absolute path",
+      "example": "/var/lib/arsvine-web/media/production/public/content",
+      "scopes": ["local", "preview", "production"],
+      "usedBy": ["packages/core-db/src/assets.ts"],
+      "description": "Public immutable asset directory served by the media gateway.",
+      "failureBehavior": "The affected Content operation is unavailable."
+    },
+    {
+      "key": "CONTENT_MEDIA_ORIGIN",
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
+      "requiredness": "required",
+      "secret": false,
+      "format": "HTTPS origin",
+      "example": "https://cdn.arsvine.com",
+      "scopes": ["local", "preview", "production"],
+      "usedBy": ["packages/core-db/src/assets.ts"],
+      "description": "Public origin used to generate immutable asset URLs.",
+      "failureBehavior": "The affected Content operation is unavailable."
+    },
+    {
+      "key": "CONTENT_USER_CLIENT_IDS",
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
+      "requiredness": "required",
+      "secret": false,
+      "format": "CSV of approved OAuth client IDs",
+      "example": "console-local",
+      "scopes": ["local", "preview", "production"],
+      "usedBy": ["apps/content/src/access.ts"],
+      "description": "Client identities that can use delegated user authorization.",
+      "failureBehavior": "The affected Content operation is unavailable."
+    },
+    {
+      "key": "CONTENT_CLIENT_GRANTS",
+      "services": ["content"],
+      "exampleFiles": ["apps/content/.env.example"],
+      "requiredness": "required",
+      "secret": false,
+      "format": "JSON lookup from OAuth client ID to collections and scopes",
+      "example": "{}",
+      "scopes": ["local", "preview", "production"],
+      "usedBy": ["apps/content/src/access.ts"],
+      "description": "Scope and collection grants for machine identities.",
+      "failureBehavior": "The affected Content operation is unavailable."
+    },
+    {
+      "key": "WEB_GRAFANA_URL",
+      "services": ["console"],
+      "exampleFiles": ["apps/console/.env.example"],
+      "requiredness": "optional",
+      "secret": false,
+      "format": "HTTPS URL or a local forwarded HTTP URL",
+      "example": "http://127.0.0.1:19193",
+      "scopes": ["local", "production"],
+      "usedBy": ["apps/console/lib/web-ops.ts"],
+      "description": "Optional private Grafana link for project and infrastructure diagnosis.",
+      "failureBehavior": "The Grafana link is omitted with missing or invalid settings."
     }
   ]
 }

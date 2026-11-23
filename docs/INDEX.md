@@ -13,7 +13,7 @@
 ## 阅读路径
 
 - 修改 Console：`DEVELOPMENT.md` → `apps/console/README.md` → `SECURITY.md`
-- 修改 API 或 Content：`ARCHITECTURE.md` → 对应服务 README/AGENTS → `OPERATIONS.md`
+- 修改 Content：`ARCHITECTURE.md` → `apps/content/README.md` → `OPERATIONS.md`
 - 修改数据库或共享包：`ARCHITECTURE.md` → 对应 package README/AGENTS → `DEVELOPMENT.md`
 
 Platform 的文档以当前 workspace 的服务边界为准；环境变量通过 `@arsvine/env` 读取，Node 服务的 dotenv 加载由同一 provider 负责。

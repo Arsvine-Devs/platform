@@ -1,11 +1,12 @@
 'use client';
 
 import type { BlogFormState } from './blog-editor-panel';
+import { getLocaleLabel } from './blog-locale-labels';
 import MdxEditor from './mdx-editor';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 type BlogWritingPanelProps = {
   form: BlogFormState;
@@ -20,17 +21,18 @@ export default function BlogWritingPanel({
   onChange,
   onEditorError,
 }: BlogWritingPanelProps) {
-  const { t } = useI18n();
+  const language = getLocaleLabel(form.locale);
+
   return (
     <section
       className="flex min-h-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-sm"
-      aria-label={`${form.locale} ${t('blog.writing')}`}
+      aria-label={`${language}${t('blog.writing')}`}
     >
       <header className="border-b px-5 py-5 sm:px-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-              {form.locale}
+              {language}
             </p>
             <h2 className="mt-1 font-heading text-lg font-semibold">{t('blog.writing')}</h2>
           </div>

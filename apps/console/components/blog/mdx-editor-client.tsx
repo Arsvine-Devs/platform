@@ -32,10 +32,10 @@ import {
 } from '@mdxeditor/editor';
 
 import type { ReactNode } from 'react';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 const codeBlockLanguages = {
-  text: 'Text',
+  text: '纯文本',
   javascript: 'JavaScript',
   typescript: 'TypeScript',
   jsx: 'JSX',
@@ -43,7 +43,7 @@ const codeBlockLanguages = {
   json: 'JSON',
   css: 'CSS',
   html: 'HTML',
-  bash: 'Shell',
+  bash: 'Shell 脚本',
   markdown: 'Markdown',
 };
 
@@ -110,10 +110,9 @@ export default function MdxEditorClient({
   markdown,
   onChange,
   onError,
-  placeholder = 'Start writing…',
+  placeholder = '开始写作…',
   autoFocus = false,
 }: MdxEditorClientProps) {
-  const { t } = useI18n();
   const translate = (
     key: string,
     defaultValue: string,

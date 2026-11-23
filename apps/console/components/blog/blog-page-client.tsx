@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useSyncExternalStore, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { PanelLeft, PanelRight } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { adminRequest, isAdminApiError } from '@/lib/admin-api/client';
-import type { BlogIndexData, BlogPublishInput, BlogVariantData } from '@/lib/admin-api/contracts';
+import type { ApiPost } from '@arsvine/contracts';
+import type { BlogDraftInput, BlogIndexData, BlogVariantData } from '@/lib/admin-api/contracts';
 import { DetailSheet, PageFrame, PageHeader } from '@/components/admin/blocks';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 import { Button } from '@/components/ui/button';
 import BlogArchivePanel, { type BlogIndexItem } from './blog-archive-panel';
 import BlogEditorPanel, { INITIAL_BLOG_FORM, type BlogFormState } from './blog-editor-panel';
@@ -18,6 +19,7 @@ import { BLOG_LOCALES, type BlogLocale } from './blog-locale-labels';
 
 type BlogPageClientProps = {
   csrfToken: string;
+  canPublish: boolean;
   initialSelection?: { slug?: string; locale?: string };
 };
 
@@ -25,11 +27,7 @@ type BlogDraft = BlogFormState & {
   savedAt: number;
 };
 
-const DRAFT_STORAGE_KEY = 'arsvine-admin.blog-drafts.v1';
-const DRAFTS_UPDATED_EVENT = 'arsvine-admin:blog-drafts-updated';
-const EMPTY_DRAFTS: Record<string, BlogDraft> = {};
-let cachedDraftsRaw: string | null | undefined;
-let cachedDraftsSnapshot: Record<string, BlogDraft> = EMPTY_DRAFTS;
+type DraftRevision = Pick<ApiPost, 'id' | 'revision' | 'publishedRevision'>;
 
 function getDraftKey(slug: string, locale: BlogLocale) {
   return `${slug.trim().toLowerCase()}:${locale}`;
@@ -61,62 +59,24 @@ function optionalBlogLocale(value: string) {
   return BLOG_LOCALES.includes(value as BlogLocale) ? (value as BlogLocale) : undefined;
 }
 
-function readDraftsSnapshot(): Record<string, BlogDraft> {
-  if (typeof window === 'undefined') {
-    return EMPTY_DRAFTS;
-  }
-
-  try {
-    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
-    if (raw === cachedDraftsRaw) {
-      return cachedDraftsSnapshot;
-    }
-
-    cachedDraftsRaw = raw;
-    cachedDraftsSnapshot = raw ? (JSON.parse(raw) as Record<string, BlogDraft>) : EMPTY_DRAFTS;
-    return cachedDraftsSnapshot;
-  } catch {
-    cachedDraftsRaw = null;
-    cachedDraftsSnapshot = EMPTY_DRAFTS;
-    return EMPTY_DRAFTS;
-  }
-}
-
-function subscribeDrafts(onStoreChange: () => void) {
-  if (typeof window === 'undefined') {
-    return () => {};
-  }
-
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key && event.key !== DRAFT_STORAGE_KEY) return;
-    onStoreChange();
-  };
-  const handleLocalUpdate = () => onStoreChange();
-
-  window.addEventListener('storage', handleStorage);
-  window.addEventListener(DRAFTS_UPDATED_EVENT, handleLocalUpdate);
-
-  return () => {
-    window.removeEventListener('storage', handleStorage);
-    window.removeEventListener(DRAFTS_UPDATED_EVENT, handleLocalUpdate);
-  };
-}
-
-export default function BlogPageClient({ csrfToken, initialSelection }: BlogPageClientProps) {
+export default function BlogPageClient({
+  csrfToken,
+  canPublish,
+  initialSelection,
+}: BlogPageClientProps) {
   const router = useRouter();
-  const { t } = useI18n();
   const [form, setForm] = useState<BlogFormState>(INITIAL_BLOG_FORM);
+  const [savedForm, setSavedForm] = useState<BlogFormState>(INITIAL_BLOG_FORM);
+  const dirty = form !== savedForm;
   const [items, setItems] = useState<BlogIndexItem[]>([]);
   const [panelMode, setPanelMode] = useState<'edit' | 'preview'>('edit');
-  const drafts = useSyncExternalStore<Record<string, BlogDraft>>(
-    subscribeDrafts,
-    readDraftsSnapshot,
-    () => EMPTY_DRAFTS,
-  );
+  const [drafts, persistDrafts] = useState<Record<string, BlogDraft>>({});
+  const [revisions, setRevisions] = useState<Record<string, DraftRevision>>({});
+  const pendingWrite = useRef<{ request: string; key: string } | null>(null);
   const [loadingIndex, setLoadingIndex] = useState(true);
   const [selectedKey, setSelectedKey] = useState('');
   const [publishing, setPublishing] = useState(false);
-  const [batchPublishing, setBatchPublishing] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -127,13 +87,13 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
       router.push('/login');
       return;
     }
-    toast.error(error instanceof Error ? error.message : fallback);
+    toast.error(isAdminApiError(error) ? error.message : fallback);
   }
 
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void loadIndex(controller.signal);
+      void loadIndex(controller.signal, true);
     }, 0);
     return () => {
       window.clearTimeout(timer);
@@ -143,20 +103,12 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- loadIndex is not a stable dependency.
   }, []);
 
-  function persistDrafts(nextDrafts: Record<string, BlogDraft>) {
-    const serialized = JSON.stringify(nextDrafts);
-    cachedDraftsRaw = serialized;
-    cachedDraftsSnapshot = nextDrafts;
-    window.localStorage.setItem(DRAFT_STORAGE_KEY, serialized);
-    window.dispatchEvent(new Event(DRAFTS_UPDATED_EVENT));
-  }
-
-  async function loadIndex(signal?: AbortSignal) {
+  async function loadIndex(signal?: AbortSignal, selectInitial = false) {
     setLoadingIndex(true);
     try {
       const data = await adminRequest<BlogIndexData>('/api/control/blog-index', { signal });
       setItems(data.posts);
-      if (initialSelection?.slug) {
+      if (selectInitial && initialSelection?.slug) {
         const locale = BLOG_LOCALES.includes(initialSelection.locale as BlogLocale)
           ? (initialSelection.locale as BlogLocale)
           : 'zh-CN';
@@ -168,7 +120,7 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
         router.push('/login');
         return;
       }
-      toast.error(error instanceof Error ? error.message : t('blog.loadError'));
+      toast.error(isAdminApiError(error) ? error.message : t('blog.loadError'));
     } finally {
       setLoadingIndex(false);
     }
@@ -181,6 +133,7 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
   function resetForm() {
     setSelectedKey('');
     setForm(INITIAL_BLOG_FORM);
+    setSavedForm(INITIAL_BLOG_FORM);
   }
 
   function getDraftCountForSlug(slug: string) {
@@ -258,6 +211,11 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
     const normalizedSlug = slug.trim().toLowerCase();
     const draftKey = getDraftKey(normalizedSlug, locale);
     const localDraft = drafts[draftKey];
+    if (localDraft) {
+      setSelectedKey(`${normalizedSlug}:${locale}`);
+      setForm(localDraft);
+      return;
+    }
 
     try {
       const data = await adminRequest<BlogVariantData>(
@@ -277,10 +235,12 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
         content: data.content,
       };
       setSelectedKey(`${data.slug}:${data.locale}`);
-      setForm(localDraft ?? remoteForm);
-      if (localDraft) {
-        toast.success(t('blog.loadDraft', { slug: normalizedSlug, locale }));
-      }
+      setForm(remoteForm);
+      setSavedForm(remoteForm);
+      setRevisions((current) => {
+        const hasEdits = Object.values(drafts).some((draft) => draft.slug === data.slug);
+        return hasEdits && current[data.slug] ? current : { ...current, [data.slug]: data };
+      });
     } catch (caught) {
       if (isAdminApiError(caught) && caught.status === 404) {
         const fallback =
@@ -293,14 +253,14 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
         router.push('/login');
         return;
       }
-      toast.error(caught instanceof Error ? caught.message : t('blog.variantLoadError'));
+      toast.error(isAdminApiError(caught) ? caught.message : t('blog.variantLoadError'));
     }
   }
 
   async function handleLocaleSelect(locale: BlogLocale) {
     if (locale === form.locale) return;
 
-    if (hasMeaningfulFormContent(form) && form.slug.trim()) {
+    if (dirty && hasMeaningfulFormContent(form) && form.slug.trim()) {
       saveDraft(form, { silent: true });
     }
 
@@ -313,147 +273,119 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
   }
 
   async function handleSelectArchiveItem(item: BlogIndexItem, locale: BlogLocale) {
-    if (hasMeaningfulFormContent(form) && form.slug.trim()) {
+    if (dirty && hasMeaningfulFormContent(form) && form.slug.trim()) {
       saveDraft(form, { silent: true });
     }
     await loadVariant(item.slug, locale);
   }
 
-  async function handlePublish() {
-    setPublishing(true);
-    try {
-      const normalizedSlug = form.slug.trim().toLowerCase();
-      await adminRequest('/api/control/publish', {
-        method: 'POST',
-        csrfToken,
-        body: {
-          slug: normalizedSlug,
-          date: form.date,
-          tags: form.tags
-            .split(',')
-            .map((tag) => tag.trim())
-            .filter(Boolean),
-          pinned: form.pinned,
-          accessMode: form.accessMode,
-          accessGroup: form.accessGroup,
-          variants: [
-            {
-              locale: form.locale,
-              title: form.title,
-              excerpt: form.excerpt,
-              originLocale: optionalBlogLocale(form.originLocale),
-              content: form.content,
-            },
-          ],
-        } satisfies BlogPublishInput,
-      });
-      toast.success(t('blog.published'));
-      clearDraftsForSlug(normalizedSlug, [form.locale]);
-      await loadIndex();
-      setSelectedKey(`${normalizedSlug}:${form.locale}`);
-    } catch (error) {
-      notifyError(error, 'Publish failed.');
-    } finally {
-      setPublishing(false);
+  async function writeArticle(path: string, body: unknown) {
+    const request = JSON.stringify({ path, body });
+    if (pendingWrite.current?.request !== request) {
+      pendingWrite.current = { request, key: crypto.randomUUID() };
     }
+    const entry = pendingWrite.current;
+    const saved = await adminRequest<ApiPost>(path, {
+      method: 'POST',
+      csrfToken,
+      headers: { 'Idempotency-Key': entry.key },
+      body,
+    });
+    pendingWrite.current = null;
+    return saved;
   }
 
   async function handleSaveDraft() {
+    const slug = form.slug.trim().toLowerCase();
+    if (!slug) {
+      toast.error(t('blog.slugRequired'));
+      return;
+    }
     setSavingDraft(true);
     try {
-      saveDraft(form);
+      const otherVariants = Object.values(drafts).filter(
+        (draft) => draft.slug === slug && draft.locale !== form.locale,
+      );
+      const identity = selectedKey ? revisions[selectedKey.split(':')[0]] : undefined;
+      const saved = await writeArticle('/api/control/blog-draft', {
+        id: identity?.id,
+        revision: identity?.revision,
+        slug,
+        date: form.date,
+        tags: form.tags
+          .split(',')
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+        pinned: form.pinned,
+        accessMode: form.accessMode,
+        accessGroup: form.accessMode === 'totp' ? form.accessGroup : undefined,
+        variants: [...otherVariants, form].map((draft) => ({
+          locale: draft.locale,
+          title: draft.title,
+          excerpt: draft.excerpt,
+          originLocale: optionalBlogLocale(draft.originLocale),
+          content: draft.content,
+        })),
+      } satisfies BlogDraftInput);
+      setRevisions((current) => ({ ...current, [slug]: saved }));
+      clearDraftsForSlug(slug);
+      setSelectedKey(`${slug}:${form.locale}`);
+      setSavedForm(form);
+      toast.success(t('blog.savedDraft', { slug, locale: form.locale }));
+      await loadIndex();
+    } catch (error) {
+      notifyError(error, t('blog.loadError'));
     } finally {
       setSavingDraft(false);
     }
   }
 
-  async function handlePublishAllDrafts() {
-    const normalizedSlug = form.slug.trim().toLowerCase();
-    if (!normalizedSlug) {
-      toast.error(t('blog.slugRequired'));
-      return;
-    }
-
-    const saved = saveDraft({ ...form, slug: normalizedSlug }, { silent: true });
-    if (!saved) return;
-
-    const slugDrafts = Object.values({
-      ...drafts,
-      [getDraftKey(normalizedSlug, form.locale)]: {
-        ...form,
-        slug: normalizedSlug,
-        savedAt: Date.now(),
-      },
-    })
-      .filter((draft) => draft.slug.trim().toLowerCase() === normalizedSlug)
-      .sort((left, right) => left.savedAt - right.savedAt);
-
-    if (slugDrafts.length === 0) {
-      toast.error(t('blog.noDrafts'));
-      return;
-    }
-
-    setBatchPublishing(true);
+  async function changePublication(action: 'publish' | 'unpublish') {
+    const slug = form.slug.trim().toLowerCase();
+    const identity = revisions[slug];
+    if (!identity || !canPublish || (action === 'publish' && (dirty || draftCount > 0))) return;
+    const setPending = action === 'publish' ? setPublishing : setWithdrawing;
+    setPending(true);
     try {
-      await adminRequest('/api/control/publish', {
-        method: 'POST',
-        csrfToken,
-        body: {
-          slug: normalizedSlug,
-          date: form.date,
-          pinned: form.pinned,
-          accessMode: form.accessMode,
-          accessGroup: form.accessGroup,
-          tags: form.tags
-            .split(',')
-            .map((tag) => tag.trim())
-            .filter(Boolean),
-          variants: slugDrafts.map((draft) => ({
-            locale: draft.locale,
-            title: draft.title,
-            excerpt: draft.excerpt,
-            content: draft.content,
-            originLocale: optionalBlogLocale(draft.originLocale),
-          })),
-        } satisfies BlogPublishInput,
+      const updated = await writeArticle('/api/control/blog-' + action, {
+        id: identity.id,
+        revision: identity.revision,
       });
-      clearDraftsForSlug(
-        normalizedSlug,
-        slugDrafts.map((draft) => draft.locale),
-      );
-      toast.success(
-        t('blog.publishedBatch', {
-          count: slugDrafts.length,
-        }),
-      );
+      setRevisions((current) => ({ ...current, [slug]: updated }));
+      toast.success(t(action === 'publish' ? 'blog.published' : 'blog.withdrawn'));
       await loadIndex();
-      setSelectedKey(`${normalizedSlug}:${form.locale}`);
     } catch (error) {
       notifyError(error, t('blog.batchPublishError'));
     } finally {
-      setBatchPublishing(false);
+      setPending(false);
     }
   }
 
   const documentKey = selectedKey || `new:${form.locale}`;
+  const activeRevision = selectedKey ? revisions[selectedKey.split(':')[0]] : undefined;
+  const busy = savingDraft || publishing || withdrawing;
   const editorPanelProps = {
     form,
     localeStates,
     onChange: updateField,
     publishing,
-    batchPublishing,
+    withdrawing,
+    busy,
     savingDraft,
     draftCount,
+    canPublish,
+    hasSavedRevision: Boolean(activeRevision && !dirty && draftCount === 0),
+    isPublished: activeRevision?.publishedRevision != null,
     onSaveDraft: () => void handleSaveDraft(),
-    onPublishAllDrafts: () => void handlePublishAllDrafts(),
+    onUnpublish: () => void changePublication('unpublish'),
     onSelectLocale: (locale: BlogLocale) => void handleLocaleSelect(locale),
-    onPublish: () => void handlePublish(),
+    onPublish: () => void changePublication('publish'),
   };
 
   return (
     <PageFrame size="full" className="gap-5 px-4 py-5 sm:px-6 lg:px-8">
       <PageHeader
-        eyebrow={form.slug ? `Blog / ${form.slug}` : `Blog / ${t('blog.new')}`}
+        eyebrow={form.slug || t('blog.new')}
         title={t('blog.title')}
         description={t('blog.description')}
         actions={
@@ -504,7 +436,7 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
           className="rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground"
           role="alert"
         >
-          {t('blog.editorParseError', { message: editorError })}
+          {t('blog.editorParseError')}
         </div>
       ) : null}
       <div className="grid min-h-[calc(100svh-13rem)] grid-cols-1 gap-5 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_21rem]">
@@ -526,7 +458,7 @@ export default function BlogPageClient({ csrfToken, initialSelection }: BlogPage
               onEditorError={setEditorError}
             />
           ) : (
-            <BlogPreviewPanel content={form.content} />
+            <BlogPreviewPanel content={form.content} locale={form.locale} />
           )}
         </section>
         <aside className="hidden min-h-0 xl:block">

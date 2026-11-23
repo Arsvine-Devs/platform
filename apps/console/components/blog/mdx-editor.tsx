@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import type { MdxEditorClientProps } from './mdx-editor-client';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 const ClientEditor = dynamic(() => import('./mdx-editor-client'), {
   ssr: false,
@@ -10,7 +10,6 @@ const ClientEditor = dynamic(() => import('./mdx-editor-client'), {
 });
 
 function EditorLoading() {
-  const { t } = useI18n();
   return (
     <div
       className="min-h-96 animate-pulse rounded-xl bg-muted/40 motion-reduce:animate-none"

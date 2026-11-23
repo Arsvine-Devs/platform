@@ -12,14 +12,13 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 const subscribe = () => () => {};
 const getServerSnapshot = () => false;
 const getClientSnapshot = () => true;
 
 export function ThemeToggle() {
-  const { t } = useI18n();
   const { theme, setTheme } = useTheme();
   const mounted = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
   const value = !mounted ? 'dark' : theme === 'light' || theme === 'dark' ? theme : 'system';

@@ -1,5 +1,5 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import * as client from 'openid-client';
 import { requiredEnv } from '@arsvine/env';
 import { internalServiceUrl, siteConfig } from '@arsvine/site-config';
 
@@ -29,10 +29,6 @@ function required(name: string) {
   return requiredEnv(name);
 }
 
-function base64Url(value: Uint8Array | Buffer) {
-  return Buffer.from(value).toString('base64url');
-}
-
 function sessionSecret() {
   return required('SESSION_SECRET');
 }
@@ -42,7 +38,7 @@ function sign(value: string) {
 }
 
 export function sealState(state: OidcState) {
-  const payload = base64Url(Buffer.from(JSON.stringify(state), 'utf8'));
+  const payload = Buffer.from(JSON.stringify(state), 'utf8').toString('base64url');
   return `${payload}.${sign(payload)}`;
 }
 
@@ -71,16 +67,16 @@ export function normalizeReturnTo(value: string | null | undefined) {
   return `${target.pathname}${target.search}${target.hash}`;
 }
 
-export function buildAuthorizationRequest(returnTo: string) {
+export async function buildAuthorizationRequest(returnTo: string) {
   const { oidc } = siteConfig.console;
   const state: OidcState = {
-    state: base64Url(randomBytes(24)),
-    nonce: base64Url(randomBytes(24)),
-    codeVerifier: base64Url(randomBytes(32)),
+    state: client.randomState(),
+    nonce: client.randomNonce(),
+    codeVerifier: client.randomPKCECodeVerifier(),
     returnTo: normalizeReturnTo(returnTo),
     expiresAt: Date.now() + 10 * 60 * 1000,
   };
-  const challenge = base64Url(createHash('sha256').update(state.codeVerifier).digest());
+  const challenge = await client.calculatePKCECodeChallenge(state.codeVerifier);
   const url = new URL(oidc.authorizationUrl);
   url.search = new URLSearchParams({
     client_id: required('AUTH_OIDC_CLIENT_ID'),
@@ -106,59 +102,42 @@ export function buildLogoutUrl(idTokenHint: string) {
   return url.toString();
 }
 
-export async function exchangeAuthorizationCode(code: string, state: OidcState) {
+function oidcClient() {
   const { oidc } = siteConfig.console;
-  const credentials = `${required('AUTH_OIDC_CLIENT_ID')}:${required('AUTH_OIDC_CLIENT_SECRET')}`;
-  const response = await fetch(internalServiceUrl('auth', oidc.tokenUrl), {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Basic ${Buffer.from(credentials, 'utf8').toString('base64')}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
+  const configuration = new client.Configuration(
+    {
+      issuer: oidc.issuer,
+      token_endpoint: oidc.tokenUrl,
+      userinfo_endpoint: oidc.userinfoUrl,
+      jwks_uri: oidc.jwksUrl,
+      revocation_endpoint: new URL('revoke', oidc.tokenUrl).href,
+      id_token_signing_alg_values_supported: ['EdDSA'],
+      authorization_response_iss_parameter_supported: true,
     },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: oidc.redirectUri,
-      code_verifier: state.codeVerifier,
-    }),
-    signal: AbortSignal.timeout(8000),
-    cache: 'no-store',
-  });
-  const body = (await response.json().catch(() => null)) as {
-    access_token?: string;
-    refresh_token?: string;
-    id_token?: string;
-    expires_in?: number;
-    error?: string;
-    error_description?: string;
-  } | null;
-  if (!response.ok || !body?.access_token || !body.id_token) {
-    throw new Error(body?.error_description ?? body?.error ?? 'OIDC token exchange failed.');
-  }
+    required('AUTH_OIDC_CLIENT_ID'),
+    { id_token_signed_response_alg: 'EdDSA' },
+    client.ClientSecretBasic(required('AUTH_OIDC_CLIENT_SECRET')),
+  );
+  configuration.timeout = 8;
+  configuration[client.customFetch] = (url, options) => {
+    const target = new URL(url);
+    if (target.origin !== oidc.issuer) throw new Error('Unexpected OIDC endpoint');
+    const body = options.body instanceof Uint8Array ? new Uint8Array(options.body) : options.body;
+    return fetch(internalServiceUrl('auth', target.href), { ...options, body, cache: 'no-store' });
+  };
+  client.enableNonRepudiationChecks(configuration);
+  return configuration;
+}
 
-  const jwks = createRemoteJWKSet(new URL(internalServiceUrl('auth', oidc.jwksUrl)));
-  const verified = await jwtVerify(body.id_token, jwks, {
-    issuer: oidc.issuer,
-    audience: required('AUTH_OIDC_CLIENT_ID'),
-  });
-  if (verified.payload.nonce !== state.nonce) throw new Error('OIDC nonce validation failed.');
-
-  const userInfoResponse = await fetch(internalServiceUrl('auth', oidc.userinfoUrl), {
-    headers: { Accept: 'application/json', Authorization: `Bearer ${body.access_token}` },
-    signal: AbortSignal.timeout(8000),
-    cache: 'no-store',
-  });
-  const userInfo = (await userInfoResponse.json().catch(() => null)) as Record<
-    string,
-    unknown
-  > | null;
-  if (!userInfoResponse.ok || !userInfo) throw new Error('OIDC userinfo request failed.');
-
-  const claims = { ...verified.payload, ...userInfo };
-  const userId = typeof claims.sub === 'string' ? claims.sub : '';
-  const email = typeof claims.email === 'string' ? claims.email : '';
-  const roleValue = claims.role;
+async function identify(
+  configuration: client.Configuration,
+  tokens: client.TokenEndpointResponse & client.TokenEndpointResponseHelpers,
+  subject: string,
+  previous?: OidcTokens,
+): Promise<OidcTokens> {
+  const userInfo = await client.fetchUserInfo(configuration, tokens.access_token, subject);
+  const email = typeof userInfo.email === 'string' ? userInfo.email : '';
+  const roleValue = userInfo.role;
   const role = Array.isArray(roleValue)
     ? roleValue.find(
         (value): value is 'owner' | 'editor' => value === 'owner' || value === 'editor',
@@ -166,15 +145,69 @@ export async function exchangeAuthorizationCode(code: string, state: OidcState) 
     : roleValue === 'owner' || roleValue === 'editor'
       ? roleValue
       : undefined;
-  if (!userId || !email || !role) throw new Error('OIDC identity claims are incomplete.');
-
+  const idToken = tokens.id_token ?? previous?.idToken;
+  const refreshToken = tokens.refresh_token ?? previous?.refreshToken;
+  const refreshedSubject = tokens.claims()?.sub;
+  const expiresIn = tokens.expiresIn();
+  if (
+    !idToken ||
+    !email ||
+    !role ||
+    expiresIn === undefined ||
+    expiresIn <= 0 ||
+    (refreshedSubject && refreshedSubject !== subject)
+  ) {
+    throw new Error('OIDC identity claims are incomplete.');
+  }
   return {
-    accessToken: body.access_token,
-    ...(body.refresh_token ? { refreshToken: body.refresh_token } : {}),
-    idToken: body.id_token,
-    expiresAt: Date.now() + Math.max(60, body.expires_in ?? 3600) * 1000,
-    userId,
+    accessToken: tokens.access_token,
+    refreshToken,
+    idToken,
+    expiresAt: Date.now() + expiresIn * 1000,
+    userId: subject,
     email,
     role,
-  } satisfies OidcTokens;
+  };
+}
+
+export async function exchangeAuthorizationCode(query: URLSearchParams, state: OidcState) {
+  const { oidc } = siteConfig.console;
+  const callback = new URL(oidc.redirectUri);
+  callback.search = query.toString();
+  const configuration = oidcClient();
+  const tokens = await client.authorizationCodeGrant(
+    configuration,
+    callback,
+    {
+      expectedState: state.state,
+      expectedNonce: state.nonce,
+      pkceCodeVerifier: state.codeVerifier,
+      idTokenExpected: true,
+    },
+    { resource: oidc.resource },
+  );
+  const subject = tokens.claims()?.sub;
+  if (!subject || !tokens.refresh_token) throw new Error('OIDC identity claims are incomplete.');
+  return identify(configuration, tokens, subject);
+}
+
+export async function refreshOidcTokens(previous: OidcTokens): Promise<OidcTokens | null> {
+  if (!previous.refreshToken) return null;
+  const configuration = oidcClient();
+  try {
+    const tokens = await client.refreshTokenGrant(configuration, previous.refreshToken, {
+      resource: siteConfig.console.oidc.resource,
+    });
+    return await identify(configuration, tokens, previous.userId, previous);
+  } catch (error) {
+    if (error instanceof client.ResponseBodyError && error.error === 'invalid_grant') return null;
+    throw error;
+  }
+}
+
+export async function revokeOidcSession(session: OidcTokens) {
+  if (!session.refreshToken) return;
+  await client.tokenRevocation(oidcClient(), session.refreshToken, {
+    token_type_hint: 'refresh_token',
+  });
 }

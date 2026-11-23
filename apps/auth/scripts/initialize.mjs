@@ -59,6 +59,71 @@ if (
   );
 }
 
+const { oidc } = siteConfig.console;
+const contentResource = siteConfig.content.resource;
+const readerScope = "content:protected:read";
+
+if (state.clients.console && state.clients.realm) {
+  // This installer runs on the host with the private bootstrap state and database role.
+  // Rebind existing clients without signing in as the owner or rotating their secrets.
+  await context.adapter.transaction(async (adapter) => {
+    const identifier = [{ field: "identifier", value: contentResource }];
+    const resource = await adapter.findOne({
+      model: "oauthResource",
+      where: identifier,
+    });
+    if (!resource) {
+      await adapter.create({
+        model: "oauthResource",
+        data: {
+          identifier: contentResource,
+          name: siteConfig.content.displayName,
+        },
+      });
+    }
+
+    const registrations = [
+      {
+        identity: state.clients.console.id,
+        name: "Arsvine Console",
+        metadata: {
+          scopes: oidc.scope.split(" "),
+          redirectUris: [oidc.redirectUri],
+          postLogoutRedirectUris: [oidc.postLogoutRedirectUri],
+          grantTypes: ["authorization_code", "refresh_token"],
+        },
+      },
+      {
+        identity: state.clients.realm.id,
+        name: "Arsvine Realm",
+        metadata: {
+          scopes: [readerScope],
+          grantTypes: ["client_credentials"],
+          clientCredentialsScopes: [readerScope],
+        },
+      },
+    ];
+    for (const { identity, name, metadata } of registrations) {
+      const where = [{ field: "clientId", value: identity }];
+      const client = await adapter.findOne({ model: "oauthClient", where });
+      if (!client || client.name !== name)
+        throw new Error("Unexpected OAuth client registration");
+      await adapter.update({ model: "oauthClient", where, update: metadata });
+      await adapter.deleteMany({ model: "oauthClientResource", where });
+      await adapter.create({
+        model: "oauthClientResource",
+        data: {
+          clientId: identity,
+          resourceId: contentResource,
+          createdAt: new Date(),
+        },
+      });
+    }
+  });
+  console.log("Auth client registrations synchronized");
+  process.exit(0);
+}
+
 const existing = await context.internalAdapter.findUserByEmail(normalizedEmail);
 if (!existing) {
   const user = await context.internalAdapter.createUser({
@@ -90,14 +155,13 @@ headers.set(
     .join("; "),
 );
 
-const { oidc } = siteConfig.console;
 const clients = {
   console: {
     client_name: "Arsvine Console",
     redirect_uris: [oidc.redirectUri],
     post_logout_redirect_uris: [oidc.postLogoutRedirectUri],
     resources: [oidc.resource],
-    grant_types: ["authorization_code"],
+    grant_types: ["authorization_code", "refresh_token"],
     token_endpoint_auth_method: "client_secret_basic",
     scope: oidc.scope,
     skip_consent: true,
@@ -106,11 +170,11 @@ const clients = {
   },
   realm: {
     client_name: "Arsvine Realm",
-    resources: [siteConfig.content.resource],
+    resources: [contentResource],
     grant_types: ["client_credentials"],
     token_endpoint_auth_method: "client_secret_basic",
-    scope: "content:protected:read",
-    client_credentials_scopes: ["content:protected:read"],
+    scope: readerScope,
+    client_credentials_scopes: [readerScope],
   },
 };
 

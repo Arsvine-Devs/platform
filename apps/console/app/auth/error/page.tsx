@@ -6,19 +6,16 @@ import { cn } from '@/lib/utils';
 
 const messages = {
   invalid_callback: {
-    title: 'Authorization expired',
-    description:
-      'This sign-in attempt is no longer valid. Start a fresh authorization request from Console.',
+    title: '登录授权已失效',
+    description: '本次登录已失效，请从 Console 重新发起登录。',
   },
   identity_claims_incomplete: {
-    title: 'Account handoff incomplete',
-    description:
-      'Your identity was verified, but Console did not receive the required account role. Please try again.',
+    title: '未获取到账号角色',
+    description: '身份验证已通过，Console 未收到所需的账号角色。请重新登录。',
   },
   oidc_callback_failed: {
-    title: 'Could not finish sign-in',
-    description:
-      'The authorization service returned an incomplete response. Start a new sign-in attempt.',
+    title: '无法完成登录',
+    description: '登录服务返回的信息不完整。请重新登录。',
   },
 } as const;
 
@@ -57,14 +54,14 @@ export default async function AuthErrorPage({
               href="/login?returnTo=/library"
             >
               <RotateCw size={16} aria-hidden="true" />
-              Try again
+              重新登录
             </Link>
             <Link
               className={cn(buttonVariants({ size: 'lg', variant: 'outline' }), 'flex-1')}
               href="/"
             >
               <ArrowLeft size={16} aria-hidden="true" />
-              Back home
+              返回首页
             </Link>
           </CardContent>
         </Card>

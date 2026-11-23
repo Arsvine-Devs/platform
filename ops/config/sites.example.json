@@ -8,7 +8,7 @@
       "productionRef": "main",
       "healthPath": "/health/ready",
       "capabilities": ["oidc", "valkey", "web-console"],
-      "dependencies": ["auth", "api"],
+      "dependencies": ["auth", "content"],
       "localServices": ["valkey"],
       "production": {
         "hostname": "console.arsvine.com",
@@ -25,17 +25,6 @@
       "capabilities": ["postgres", "identity"],
       "localServices": ["postgres"],
       "production": { "hostname": "auth.arsvine.com", "port": 12002 }
-    },
-    {
-      "id": "api",
-      "repository": "Arsvine-Devs/platform",
-      "runtime": "node",
-      "productionRef": "main",
-      "healthPath": "/health/ready",
-      "capabilities": ["postgres", "oidc"],
-      "dependencies": ["auth"],
-      "localServices": ["postgres"],
-      "production": { "hostname": "api.arsvine.com", "port": 12004 }
     },
     {
       "id": "content",

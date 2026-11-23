@@ -12,9 +12,10 @@ export type ApiErrorCode =
   | "NOT_READY"
   | "PRECONDITION_REQUIRED"
   | "PROTECTED_CONTENT"
-  | "PUBLICATION_AUTH_REQUIRED"
-  | "PUBLICATION_INVALID"
-  | "PUBLICATION_UNAVAILABLE"
+  | "IDEMPOTENCY_KEY_REQUIRED"
+  | "IDEMPOTENCY_CONFLICT"
+  | "RESOURCE_CONFLICT"
+  | "UPLOAD_BUSY"
   | "REVISION_CONFLICT"
   | "VALIDATION_FAILED";
 
@@ -34,30 +35,41 @@ export type MeResponse = {
 };
 
 export type ApiPostVariant = {
-  id: string;
   locale: string;
   title: string;
   excerpt: string;
-  bodyMdx?: string;
+  bodyMarkdown: string;
   originLocale: string | null;
-  translationState?: string;
-  revision: number;
-  updatedAt: string;
+  translationState: string;
 };
 
-export type ApiPost = {
-  id: string;
+export type PostDraft = {
   slug: string;
-  status: string;
   sourceLocale: string;
   pinned: boolean;
   accessMode: "public" | "totp";
   accessGroup: string | null;
-  publishedAt: string | null;
-  revision: number;
-  updatedAt: string;
+  date: string;
   tags: string[];
   variants: ApiPostVariant[];
+};
+
+export type PostDraftPatch = Partial<Omit<PostDraft, "variants">> & {
+  variants?: (Pick<ApiPostVariant, "locale" | "title"> &
+    Partial<Omit<ApiPostVariant, "locale" | "title">>)[];
+  removeLocales?: string[];
+};
+
+export type ApiPost = Omit<PostDraft, "variants"> & {
+  id: string;
+  status: "draft" | "published";
+  publishedAt: string | null;
+  publishedRevision: number | null;
+  revision: number;
+  updatedAt: string;
+  variants: (Omit<ApiPostVariant, "bodyMarkdown"> & {
+    bodyMarkdown?: string;
+  })[];
 };
 
 export type TweetLocale = "zh-CN" | "zh-TW" | "en" | "ja" | "other";
@@ -76,6 +88,57 @@ export type ApiTweet = {
   translations?: Record<string, unknown>;
   origin?: Record<string, unknown>;
   revision: number;
+  publishedRevision: number | null;
+};
+
+export type TweetDraftPatch = {
+  content?: string;
+  locale?: TweetLocale;
+  tags?: string[];
+  visibility?: "public" | "private" | "hidden";
+  pinned?: boolean;
+  publishedAt?: string;
+  source?: "manual" | "x";
+  externalId?: string;
+  origin?: Record<string, unknown>;
+};
+
+export type ContentAsset = {
+  id: string;
+  filename: string;
+  mediaType: string;
+  size: number;
+  sha256: string;
+  visibility: "private" | "publishing" | "public" | "withdrawing";
+  revision: number;
+  createdAt: string;
+  url?: string;
+};
+
+export type PublishedAssetReference = { url: string } | { private: true };
+
+export type MusicTrackDraft = {
+  id: string;
+  title: string;
+  artist: string;
+  audioAssetId: string;
+  artworkAssetId?: string;
+};
+
+export type ApiMusicCollection = {
+  id: "ripple";
+  tracks: MusicTrackDraft[];
+  revision: number;
+  publishedRevision: number | null;
+  updatedAt: string;
+};
+
+export type PublishedMusicTrack = Omit<
+  MusicTrackDraft,
+  "audioAssetId" | "artworkAssetId"
+> & {
+  url: string;
+  artworkUrl?: string;
 };
 
 export const API_VERSION = "v1" as const;

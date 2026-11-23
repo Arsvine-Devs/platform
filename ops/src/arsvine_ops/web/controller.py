@@ -19,6 +19,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -34,7 +35,14 @@ from .artifacts import (
     unpack,
     validate_manifest,
 )
-from .observation import ingress, service_metrics
+from .observation import (
+    check_origin,
+    check_public,
+    infrastructure,
+    ingress,
+    service_metrics,
+    traffic,
+)
 from .registry import ORIGIN_CA, ORIGIN_PORT, fields, match
 
 LOG = logging.getLogger(__name__)
@@ -154,10 +162,11 @@ def wait_for_health(site, environment):
 
 
 class Controller:
-    def __init__(self, sites, state, github):
+    def __init__(self, sites, state, github, *, public_probes: bool = False):
         self.sites = sites
         self.state = state
         self.github = github
+        self.public_probes = public_probes
         self.changed = threading.Event()
         with self.connect() as database:
             database.execute("""
@@ -232,31 +241,60 @@ class Controller:
 
     def observation(self, site, environment_filter: str | None = None):
         environments = []
-        for environment, target in site.targets.items():
-            if environment_filter and environment != environment_filter:
-                continue
-            deployment_id = self.active_deployment(site, environment)
-            service = service_metrics(site.slot(environment)) if site.runtime == "node" else None
-            ready = False
-            if deployment_id and (service is None or service["activeState"] == "active"):
-                try:
-                    ready = (
-                        200
-                        <= status_code(target.hostname, ORIGIN_PORT, site.health_path, tls=True)
-                        < 300
+        with ThreadPoolExecutor(max_workers=8) as observers:
+            pending = []
+            for environment, target in site.targets.items():
+                if environment_filter and environment != environment_filter:
+                    continue
+                slot = site.slot(environment)
+                deployment_id = self.active_deployment(site, environment)
+                service = (
+                    observers.submit(service_metrics, slot) if site.runtime == "node" else None
+                )
+                origin = observers.submit(
+                    check_origin,
+                    partial(status_code, target.hostname, ORIGIN_PORT, site.health_path, tls=True),
+                )
+                public = observers.submit(
+                    check_public,
+                    target.hostname,
+                    site.health_path,
+                    protected=bool(target.access_audience),
+                    enabled=self.public_probes,
+                )
+                trend = observers.submit(traffic, target.hostname)
+                pending.append(
+                    (
+                        environment,
+                        target.hostname,
+                        slot,
+                        deployment_id,
+                        service,
+                        origin,
+                        public,
+                        trend,
                     )
-                except (OSError, http.client.HTTPException):
-                    pass
-            environments.append(
-                {
-                    "environment": environment,
-                    "hostname": target.hostname,
-                    "activeDeploymentId": deployment_id,
-                    "ready": ready,
-                    "service": service,
-                    "ingress": ingress(self.state / "ingress" / f"{site.slot(environment)}.json"),
-                }
-            )
+                )
+            for environment, host, slot, deployment_id, service, origin, public, trend in pending:
+                readiness = origin.result()
+                metrics = service.result() if service is not None else None
+                environments.append(
+                    {
+                        "environment": environment,
+                        "hostname": host,
+                        "activeDeploymentId": deployment_id,
+                        "ready": (
+                            bool(deployment_id)
+                            and readiness["state"] == "ready"
+                            and (metrics is None or metrics["activeState"] == "active")
+                        ),
+                        "origin": readiness,
+                        "publicProbe": public.result(),
+                        "traffic": trend.result(),
+                        "service": metrics,
+                        "ingress": ingress(self.state / "ingress" / f"{slot}.json"),
+                    }
+                )
         return {
             "project": site.id,
             "observedAt": timestamp(),
@@ -397,6 +435,7 @@ class Controller:
         previous = active_id(directory)
         digest = None
         switched = False
+        error = "Release artifact could not be prepared"
         self.update(deployment_id, "deploying", previous=previous)
         try:
             # The stage is on the same filesystem as the release pointer and inaccessible to site UIDs.
@@ -422,11 +461,14 @@ class Controller:
                     )
                 else:
                     digest = prepare(staged)
+                error = "Release could not be activated"
                 (staged / "tree").replace(candidate)
             select(directory, deployment_id)
             switched = True
             if site.runtime == "node":
+                error = "Site service could not be restarted"
                 change_unit(site, environment, "restart")
+            error = "Site did not pass the local readiness check"
             wait_for_health(site, environment)
         except (
             OSError,
@@ -435,22 +477,22 @@ class Controller:
             tarfile.TarError,
             zipfile.BadZipFile,
         ) as failure:
-            # Structured errors omit paths and command output that may contain credentials.
-            error = (
-                str(failure)
-                if isinstance(failure, ValueError)
-                else "Release could not be installed"
-            )
             if switched:
                 try:
                     self.restore(site, environment, directory, previous)
                 except (ValueError, OSError, subprocess.SubprocessError):
-                    error += ". The previous release needs attention"
+                    error += (
+                        ". The previous release needs attention"
+                        if previous
+                        else ". The site service could not be stopped"
+                    )
                     self.detach_failed_release(site, environment, directory, deployment_id)
             if not selected_release(directory, deployment_id):
                 shutil.rmtree(candidate, ignore_errors=True)
             self.update(deployment_id, "failed", digest=digest, error=error[:300])
-            LOG.warning("Deployment %s failed (%s)", deployment_id, type(failure).__name__)
+            LOG.warning(
+                "Deployment %s failed: %s (%s)", deployment_id, error, type(failure).__name__
+            )
             return
         self.update(deployment_id, "ready", digest=digest)
         for path in (directory / "releases").iterdir():
@@ -666,6 +708,14 @@ class Api(BaseHTTPRequestHandler):
                         ),
                     },
                 )
+            elif parsed.path == "/v1/infrastructure" and not query:
+                if scope != "owner":
+                    self.json(403, {"error": "Infrastructure observation requires owner access"})
+                else:
+                    self.json(
+                        200,
+                        {"infrastructure": infrastructure(tunnel_enabled=controller.public_probes)},
+                    )
             else:
                 self.json(404, {"error": "Unknown runtime endpoint"})
         except ValueError as error:

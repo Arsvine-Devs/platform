@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 import { TWEET_LANGS, TWEET_VISIBILITIES } from './filter-labels';
 import { getTranslationSummary } from './tweet-utils';
@@ -77,7 +77,6 @@ export default function ComposerPanel({
   onCancel,
   onDelete,
 }: ComposerPanelProps) {
-  const { t } = useI18n();
   const summary = editingTweet ? getTranslationSummary(editingTweet) : [];
   const hasStaleOrMissing = summary.some((item) => item.state !== 'fresh');
   const isExternalSource = editingTweet?.origin?.provider === 'x';

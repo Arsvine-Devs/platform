@@ -11,15 +11,16 @@ import {
   previewImageUrl,
   sanitizeUrl,
 } from './blog-preview-utils';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
+import type { BlogLocale } from './blog-locale-labels';
 
 type BlogPreviewPanelProps = {
   content: string;
+  locale: BlogLocale;
 };
 
-export default function BlogPreviewPanel({ content }: BlogPreviewPanelProps) {
-  const { t } = useI18n();
-  const preview = useMemo(() => buildPreviewContent(content, t('blog.previewEmpty')), [content, t]);
+export default function BlogPreviewPanel({ content, locale }: BlogPreviewPanelProps) {
+  const preview = useMemo(() => buildPreviewContent(content, t('blog.previewEmpty')), [content]);
   const unsupported = useMemo(() => hasUnsupportedMdx(content), [content]);
 
   return (
@@ -46,7 +47,10 @@ export default function BlogPreviewPanel({ content }: BlogPreviewPanelProps) {
             />
           </div>
         ) : null}
-        <article className="max-w-prose space-y-4 text-sm leading-7 text-foreground">
+        <article
+          lang={content ? locale : undefined}
+          className="max-w-prose space-y-4 text-sm leading-7 text-foreground"
+        >
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{

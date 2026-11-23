@@ -1,9 +1,25 @@
 .page {
-  width: min(100%, 76rem);
+  width: min(100%, 92rem);
   margin-inline: auto;
-  padding: clamp(1rem, 3vw, 2.5rem);
+  padding: clamp(1rem, 2.5vw, 2rem);
   display: grid;
-  gap: 1.75rem;
+  gap: 1.25rem;
+  container-type: inline-size;
+}
+
+.projectCards {
+  display: none;
+}
+
+@container (width < 42rem) {
+  .projectsTable {
+    display: none;
+  }
+
+  .projectCards {
+    display: grid;
+    gap: 0.75rem;
+  }
 }
 
 .header {
@@ -18,10 +34,10 @@
 
 .title {
   margin: 0;
-  font-size: clamp(1.75rem, 4vw, 2.5rem);
-  line-height: 1.12;
-  font-weight: 650;
-  letter-spacing: -0.04em;
+  font-size: clamp(1.375rem, 2.2vw, 1.5rem);
+  line-height: 1.25;
+  font-weight: 620;
+  letter-spacing: -0.035em;
   overflow-wrap: anywhere;
 }
 
@@ -76,6 +92,29 @@
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+
+.sectionNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.sectionNav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: 0.35rem;
+  border-block-end: 2px solid transparent;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+
+.sectionNav a[aria-current] {
+  border-color: var(--foreground);
+  color: var(--foreground);
+  font-weight: 570;
 }
 
 .nav a,
@@ -223,4 +262,154 @@
 .dialog :where(button):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+.details {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+}
+
+.details > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+}
+
+.details dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+.projectName {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  font-weight: 620;
+  color: var(--foreground);
+  text-underline-offset: 0.25rem;
+}
+
+.projectName:hover {
+  text-decoration: underline;
+}
+
+.tableSecondary {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--card);
+}
+
+.notice {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid color-mix(in oklch, var(--warning) 35%, var(--border));
+  border-radius: var(--radius);
+}
+
+.notice ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.875rem;
+}
+
+.notice a {
+  text-decoration: underline;
+  text-underline-offset: 0.25rem;
+}
+
+.hostGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 1px;
+  padding: 1px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--border);
+}
+
+.hostGrid > div {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.9rem 1rem;
+  background: var(--card);
+}
+
+.hostGrid dt {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+
+.hostGrid dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 575;
+}
+
+.assetUpload {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.6rem;
+  max-inline-size: 36rem;
+}
+
+.assetUpload label {
+  grid-column: 1 / -1;
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+
+.fileInput,
+.trackFields select {
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  inline-size: 100%;
+  padding-inline: 0.65rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.fileInput::file-selector-button {
+  min-block-size: 2.65rem;
+  padding-inline: 0.65rem;
+  margin-inline: -0.65rem 0.65rem;
+  border: 0;
+  border-inline-end: 1px solid var(--input);
+  background: var(--muted);
+}
+
+.trackList {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.trackFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.75rem;
+}
+
+.trackFields legend {
+  margin-block-end: 0.5rem;
+  font-weight: 600;
+}
+
+.trackFields label {
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
 }

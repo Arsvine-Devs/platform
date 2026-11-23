@@ -36,7 +36,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { EmptyState, PageFrame, PageHeader } from '@/components/admin/blocks';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 const INLINE_LIBRARY_DETAILS = '(min-width: 96rem)';
 
@@ -56,7 +56,6 @@ function statusLabel(status: LibraryItem['status'], t: Translate) {
 }
 
 function Detail({ item }: { item: LibraryItem }) {
-  const { t } = useI18n();
   return (
     <div className="flex h-full flex-col gap-6 p-5 sm:p-6">
       <div>
@@ -95,7 +94,6 @@ function ItemIcon({ type }: { type: LibraryItem['type'] }) {
 }
 
 export default function LibraryPageClient() {
-  const { t } = useI18n();
   const router = useRouter();
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [selectedId, setSelectedId] = useState<string>();
@@ -121,7 +119,9 @@ export default function LibraryPageClient() {
           router.push('/login');
           return;
         }
-        if (active) setError(caught instanceof Error ? caught.message : t('library.unavailable'));
+        if (active) {
+          setError(isAdminApiError(caught) ? caught.message : t('library.unavailable'));
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -129,7 +129,7 @@ export default function LibraryPageClient() {
     return () => {
       active = false;
     };
-  }, [router, t]);
+  }, [router]);
 
   const languages = useMemo(
     () => [...new Set(items.flatMap((item) => item.locale.split(' · ')))].sort(),

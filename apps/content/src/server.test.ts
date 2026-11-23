@@ -24,6 +24,14 @@ function fixture() {
 }
 
 describe("published Content server", () => {
+  it("requires an access token before listing working drafts", async () => {
+    const app = buildContentServer(fixture());
+    const response = await app.inject("/v1/admin/posts");
+    expect(response.statusCode).toBe(401);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    await app.close();
+  });
+
   it("reads current metadata on every request and uses no cache", async () => {
     const content = fixture();
     const app = buildContentServer(content);

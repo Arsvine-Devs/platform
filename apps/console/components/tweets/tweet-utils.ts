@@ -15,19 +15,19 @@ export type TweetDateGroup = {
   tweets: TweetItem[];
 };
 
-function formatMonthLabel(month: string, locale = 'zh-CN') {
+function formatMonthLabel(month: string) {
   const date = new Date(`${month}-01T00:00:00+08:00`);
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat('zh-CN', {
     year: 'numeric',
     month: 'long',
     timeZone: 'Asia/Shanghai',
   }).format(date);
 }
 
-export function formatDateGroupLabel(key: string, granularity: DateGranularity, locale = 'zh-CN') {
+export function formatDateGroupLabel(key: string, granularity: DateGranularity) {
   if (granularity === 'year') {
     const date = new Date(`${key}-01-01T00:00:00+08:00`);
-    return new Intl.DateTimeFormat(locale, {
+    return new Intl.DateTimeFormat('zh-CN', {
       year: 'numeric',
       timeZone: 'Asia/Shanghai',
     }).format(date);
@@ -35,7 +35,7 @@ export function formatDateGroupLabel(key: string, granularity: DateGranularity, 
 
   if (granularity === 'day') {
     const date = new Date(`${key}T00:00:00+08:00`);
-    return new Intl.DateTimeFormat(locale, {
+    return new Intl.DateTimeFormat('zh-CN', {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
@@ -43,14 +43,14 @@ export function formatDateGroupLabel(key: string, granularity: DateGranularity, 
     }).format(date);
   }
 
-  return formatMonthLabel(key, locale);
+  return formatMonthLabel(key);
 }
 
-export function formatTimestamp(value?: string, locale = 'zh-CN') {
+export function formatTimestamp(value?: string) {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
@@ -104,7 +104,6 @@ function dateGroupKeyFromCreatedAt(value: string, granularity: DateGranularity) 
 export function groupTweetsByGranularity(
   months: TweetMonthRecord[],
   granularity: DateGranularity,
-  locale = 'zh-CN',
 ): TweetDateGroup[] {
   const grouped = new Map<string, TweetDateGroup>();
 
@@ -115,7 +114,7 @@ export function groupTweetsByGranularity(
 
       const current = grouped.get(key) ?? {
         key,
-        label: formatDateGroupLabel(key, granularity, locale),
+        label: formatDateGroupLabel(key, granularity),
         count: 0,
         updatedAt: monthRecord.updatedAt,
         months: [],

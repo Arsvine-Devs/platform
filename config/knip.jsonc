@@ -2,10 +2,6 @@
   "$schema": "../node_modules/knip/schema.json",
   "ignoreBinaries": ["uv"],
   "workspaces": {
-    "apps/api": {
-      "entry": ["src/index.ts"],
-      "project": ["src/**/*.{ts,tsx,js,mjs,mts,cts}", "scripts/**/*.{js,mjs}"],
-    },
     "apps/auth": {
       "entry": ["app/**/*.{ts,tsx}"],
       "project": [
@@ -20,8 +16,8 @@
       },
     },
     "apps/content": {
-      "entry": ["src/index.ts"],
-      "project": ["src/**/*.{ts,tsx,js,mjs,mts,cts}"],
+      "entry": ["src/index.ts", "scripts/*.mjs"],
+      "project": ["src/**/*.{ts,tsx,js,mjs,mts,cts}", "scripts/*.mjs"],
     },
     "packages/authz": {
       "project": ["src/**/*.{ts,tsx,js,mjs,mts,cts}"],

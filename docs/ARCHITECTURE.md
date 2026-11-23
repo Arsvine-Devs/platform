@@ -1,54 +1,28 @@
-# 系统架构与所有权
+# 平台架构
 
-[返回文档目录](./INDEX.md)
+Realm、Ripple 和 Console 分别交付。Auth、Content 和 Operations 提供共享身份、内容和运维能力。
 
-## 当前拓扑
+| 组件       | 所有权                                       |
+| ---------- | -------------------------------------------- |
+| Realm      | 站点页面、公开文章渲染、文章访问组和访客统计 |
+| Ripple     | 静态产品页面、演示和播放器                   |
+| Console    | 登录会话、内容工作区、项目和发布操作         |
+| Auth       | 账号、Passkey、账号 MFA、OIDC 客户端与签名   |
+| Content    | 文章与短帖、曲库、工作稿、发布稿和素材       |
+| Operations | 登记、环境绑定、制品发布、入口配置和故障摘要 |
 
-```text
-Browser
-  ├─ console.arsvine.com
-  │    └─ Console BFF → auth.arsvine.com (OIDC)
-  │                 └→ api.arsvine.com (Core authoring)
-  └─ arsvine.com (Realm)
-       └→ content.arsvine.com (published read plane)
+## 内容与权限
 
-auth.arsvine.com → Auth PostgreSQL
-api.arsvine.com → Core PostgreSQL（写入）
-content.arsvine.com → 同环境 Core PostgreSQL（发布视图）
-content.arsvine.com → Auth JWKS（受保护正文）
-console.arsvine.com → Valkey、Unix socket 上的 Web 发布服务
-status.arsvine.com → public health probes and operational status
-```
+应用调用 Content 的 HTTP 接口。Content 的 PostgreSQL 事务保存工作稿、当前发布稿与发布事件。保存工作稿携带 （实际读取的 revision），发布与撤稿也检查该 revision，接受幂等键。文章正文为 Markdown。受保护文章的当前发布策略决定读取条件，Realm 按文章访问组验证访客 TOTP 授权。账号 MFA 在 Auth 内处理。
 
-Console 浏览器访问同源 BFF。OAuth 访问令牌、数据库连接和会话签名密钥保存在服务端。
+素材用稳定 ID 标识。上传从私有目录开始。明确公开的文件由媒体域名提供，受控附件经当前文章发布关系和访问组鉴权。Ripple 读取同源曲库，网关把请求路由到同一环境的 Content。
 
-`status.arsvine.com` 是独立部署的运维检测与状态展示面。它观察公开健康路由，不参与 Console、Auth、API 或 Content 的业务请求链路。
+Auth 签发标注主体与资源的 access token。Content 按令牌、客户端、主体角色、目标集合和操作判断权限。Console 使用 host-only Cookie，访问令牌和轮换刷新令牌存于服务端会话。部署操作使用独立的 Operations 权限。
 
-## 服务所有权
+## 入口与观测
 
-| 服务    | 拥有                                       | 不拥有                             |
-| ------- | ------------------------------------------ | ---------------------------------- |
-| Auth    | 身份、OIDC、JWKS、Passkey、TOTP、Auth DB   | 内容发布、Console session、Core DB |
-| Console | 管理 UI、Host-only session、CSRF、BFF 路由 | Auth DB、Core DB、Content storage  |
-| API     | Core 内容写入、发布状态和 revision 检查    | 用户身份、浏览器会话               |
-| Content | 公开和受保护内容读取                       | 编辑、用户身份、Console UI         |
+常规站点从 Cloudflare Tunnel 进入 Caddy。媒体子域提供公开资源，文件范围请求由 VPS 处理。运行进程由 systemd 管理，部署用可校验的静态或 Node 制品。应用接入、环境绑定和配置生成见 [站点构建](../ops/BUILD.md) 与 [Web 运维](../ops/WEB.md)。
 
-## 共享包
+Prometheus 独立采集网关、Tunnel 和宿主指标，Grafana 提供完整查询与趋势。Console 展示公网探测、应用就绪、当前发布和近期流量。外部状态页负责发现 VPS 或 Tunnel 整体失联。
 
-- `@arsvine/authz`：验证 Auth JWT、解析 scope 和 role。
-- `@arsvine/contracts`：API response 的线协议类型；应用视图模型仍由消费者拥有。
-- `@arsvine/core-db`：Core schema 和事务/查询实现。
-- `@arsvine/observability`：结构化日志输出。
-- `@arsvine/env`：环境变量读取、规范化和 Node 服务的 dotenv 加载。
-- `@arsvine/site-config`：服务地址、OAuth resource、OIDC 路径和 Passkey origin。
-
-共享包不得成为跨服务业务逻辑的垃圾桶；只有跨边界且稳定的责任才下沉。
-
-## 发布数据流
-
-1. Console BFF 使用当前会话的访问令牌调用 API。
-2. API 在同一事务写入文章与各语言版本。修改公开内容需要 `content:publish`。
-3. Realm 在请求时通过 Content 读取已提交的发布视图。草稿和非公开短帖不会进入视图。
-4. 受保护正文由 Realm 校验访问凭证，再用服务令牌向 Content 请求。
-
-当前运行时拓扑包含 Console、Auth、API、Content 和 Realm 的已发布 Content 读取链路；`status.arsvine.com` 属于独立观测面，检测配置不由本仓库管理。历史输入资料由架构快照独立记录。
+Operations 停止时已发布应用继续服务。Auth 停止时公开站点继续工作，登录和令牌刷新受影响。Content 停止时文章和曲库请求失败，Ripple 的静态页面和独立公开媒体继续可用。遥测停机时 Console 显示数据不可用。

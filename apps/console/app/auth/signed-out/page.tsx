@@ -24,15 +24,15 @@ export default function SignedOutPage() {
               <Check size={21} aria-hidden="true" />
             </div>
             <div className="grid gap-2">
-              <CardTitle className="text-2xl tracking-tight">You’re signed out</CardTitle>
+              <CardTitle className="text-2xl tracking-tight">已退出登录</CardTitle>
               <CardDescription className="text-sm leading-6">
-                Console and Auth sessions have been closed. Sign in again when you are ready.
+                已结束 Console 和 Auth 的登录会话。
               </CardDescription>
             </div>
           </CardHeader>
           <CardContent className="border-t p-6 sm:p-8">
             <Link className={cn(buttonVariants({ size: 'lg' }), 'w-full')} href="/login">
-              Sign in again
+              重新登录
               <ArrowRight size={16} aria-hidden="true" />
             </Link>
           </CardContent>

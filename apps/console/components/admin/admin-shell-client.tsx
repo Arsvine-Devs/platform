@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { FileText, Globe, Library, LogOut, MessageCircle, Search } from 'lucide-react';
+import { FileText, Globe, Library, LogOut, MessageCircle, Music, Search } from 'lucide-react';
 import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { toast } from 'sonner';
@@ -32,13 +32,11 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
-  CommandShortcut,
 } from '@/components/ui/command';
 import { Separator } from '@/components/ui/separator';
 import { Toaster } from '@/components/ui/sonner';
 import { ThemeToggle } from '@/components/theme-toggle';
-import LocaleSwitcher from '@/components/i18n/locale-switcher';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 
 type NavItem = {
   href: string;
@@ -58,13 +56,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: '/library', labelKey: 'nav.library', icon: <Library /> },
   { href: '/blog', labelKey: 'nav.blog', icon: <FileText /> },
   { href: '/tweets', labelKey: 'nav.tweets', icon: <MessageCircle /> },
-];
-
-const PAGE_LABELS: Array<{ prefix: string; labelKey: string }> = [
-  { prefix: '/projects', labelKey: 'nav.projects' },
-  { prefix: '/library', labelKey: 'nav.library' },
-  { prefix: '/blog', labelKey: 'nav.blog' },
-  { prefix: '/tweets', labelKey: 'nav.tweets' },
+  { href: '/media', labelKey: 'nav.media', icon: <Music /> },
 ];
 
 export default function AdminShellClient({
@@ -73,7 +65,6 @@ export default function AdminShellClient({
   role,
   children,
 }: AdminShellClientProps) {
-  const { t } = useI18n();
   const currentPath = usePathname();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -81,7 +72,11 @@ export default function AdminShellClient({
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if (
+        !event.defaultPrevented &&
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === 'k'
+      ) {
         event.preventDefault();
         setSearchOpen(true);
       }
@@ -104,7 +99,9 @@ export default function AdminShellClient({
     });
   };
 
-  const pageLabelKey = PAGE_LABELS.find(({ prefix }) => currentPath.startsWith(prefix))?.labelKey;
+  const pageLabelKey = NAV_ITEMS.find(
+    ({ href }) => currentPath === href || currentPath.startsWith(`${href}/`),
+  )?.labelKey;
   const pageLabel = pageLabelKey ? t(pageLabelKey) : t('shell.admin');
   const navItems = NAV_ITEMS.filter((item) => role === 'owner' || item.href !== '/projects').map(
     (item) => ({ ...item, label: t(item.labelKey) }),
@@ -132,16 +129,14 @@ export default function AdminShellClient({
         <SidebarHeader className="gap-3 p-3">
           <Link
             href="/"
+            aria-label="Arsvine Console"
             className="flex min-h-11 items-center gap-2.5 rounded-lg px-1.5 text-sm outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
           >
             <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand text-xs font-bold text-brand-foreground">
               A
             </span>
-            <span className="font-semibold tracking-[0.16em] text-sidebar-foreground group-data-[collapsible=icon]:hidden">
-              ARSVINE
-            </span>
-            <span className="text-muted-foreground group-data-[collapsible=icon]:hidden">
-              ADMIN
+            <span className="font-semibold tracking-tight text-sidebar-foreground group-data-[collapsible=icon]:hidden">
+              Arsvine Console
             </span>
           </Link>
           <Button
@@ -155,39 +150,51 @@ export default function AdminShellClient({
           >
             <Search aria-hidden="true" />
             <span className="group-data-[collapsible=icon]:hidden">{t('shell.search')}</span>
-            <kbd className="ml-auto rounded border border-sidebar-border px-1.5 py-0.5 text-[10px] text-muted-foreground group-data-[collapsible=icon]:hidden">
-              ⌘K
-            </kbd>
           </Button>
         </SidebarHeader>
         <SidebarContent className="px-2">
-          <SidebarGroup className="px-1 py-2">
-            <SidebarGroupLabel className="px-2 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground group-data-[collapsible=icon]:hidden">
-              {t('shell.content')}
-            </SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {NAV_ITEMS.map((item) => {
-                  const label = t(item.labelKey);
-                  const current = currentPath === item.href;
-                  const active = current || currentPath.startsWith(`${item.href}/`);
-                  return (
-                    <SidebarMenuItem key={item.href}>
-                      <SidebarMenuButton
-                        render={<Link href={item.href} aria-label={label} />}
-                        isActive={active}
-                        aria-current={current ? 'page' : active ? 'location' : undefined}
-                        tooltip={label}
-                      >
-                        {item.icon}
-                        <span className="group-data-[collapsible=icon]:hidden">{label}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  );
-                })}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+          <nav aria-label={t('shell.sidebarTitle')}>
+            {[
+              {
+                label: t('shell.operations'),
+                items: navItems.filter((item) => item.href === '/projects'),
+              },
+              {
+                label: t('shell.content'),
+                items: navItems.filter((item) => item.href !== '/projects'),
+              },
+            ]
+              .filter((group) => group.items.length)
+              .map((group) => (
+                <SidebarGroup className="px-1 py-2" key={group.label}>
+                  <SidebarGroupLabel className="px-2 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground group-data-[collapsible=icon]:hidden">
+                    {group.label}
+                  </SidebarGroupLabel>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {group.items.map((item) => {
+                        const label = item.label;
+                        const current = currentPath === item.href;
+                        const active = current || currentPath.startsWith(`${item.href}/`);
+                        return (
+                          <SidebarMenuItem key={item.href}>
+                            <SidebarMenuButton
+                              render={<Link href={item.href} aria-label={label} />}
+                              isActive={active}
+                              aria-current={current ? 'page' : active ? 'location' : undefined}
+                              tooltip={label}
+                            >
+                              {item.icon}
+                              <span className="group-data-[collapsible=icon]:hidden">{label}</span>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        );
+                      })}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </SidebarGroup>
+              ))}
+          </nav>
         </SidebarContent>
         <SidebarFooter className="p-3 group-data-[collapsible=icon]:p-1">
           <div className="flex min-h-10 items-center gap-2 group-data-[collapsible=icon]:flex-col">
@@ -216,7 +223,6 @@ export default function AdminShellClient({
             </Button>
           </div>
           <div className="mt-1 flex items-center gap-1 sm:hidden">
-            <LocaleSwitcher />
             <ThemeToggle />
           </div>
         </SidebarFooter>
@@ -233,11 +239,9 @@ export default function AdminShellClient({
           <Separator orientation="vertical" className="mr-1 h-4" />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium">{pageLabel}</p>
-            <p className="hidden text-xs text-muted-foreground sm:block">ARSVINE ADMIN</p>
           </div>
           <div className="ml-auto flex items-center gap-1">
             <div className="hidden items-center gap-1 sm:flex">
-              <LocaleSwitcher />
               <ThemeToggle />
             </div>
           </div>
@@ -266,7 +270,6 @@ export default function AdminShellClient({
                 >
                   {item.icon}
                   <span>{item.label}</span>
-                  <CommandShortcut>{item.href}</CommandShortcut>
                 </CommandItem>
               ))}
             </CommandGroup>

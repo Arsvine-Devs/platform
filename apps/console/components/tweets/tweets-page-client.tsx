@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 
 import { adminRequest, isAdminApiError } from '@/lib/admin-api/client';
 import { ConfirmAction, DetailSheet, PageFrame, PageHeader } from '@/components/admin/blocks';
-import { useI18n } from '@/components/i18n/locale-provider';
+import { t } from '@/components/i18n/messages';
 import { Button } from '@/components/ui/button';
 
 import ComposerPanel, { INITIAL_TWEET_FORM, type TweetFormState } from './composer-panel';
@@ -51,7 +51,6 @@ function normalizeFormFromTweetItem(tweet: TweetItem): TweetFormState {
 
 export default function TweetsPageClient({ csrfToken, initialSelection }: TweetsPageClientProps) {
   const router = useRouter();
-  const { locale, t } = useI18n();
   const [data, setData] = useState<TweetsDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -76,12 +75,12 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
           router.push('/login');
           return;
         }
-        toast.error(caught instanceof Error ? caught.message : t('tweets.loadError'));
+        toast.error(isAdminApiError(caught) ? caught.message : t('tweets.loadError'));
       } finally {
         setLoading(false);
       }
     },
-    [router, t],
+    [router],
   );
 
   useEffect(() => {
@@ -106,8 +105,8 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
 
   const months = useMemo(() => data?.months ?? [], [data]);
   const groups = useMemo(
-    () => groupTweetsByGranularity(months, granularity, locale),
-    [months, granularity, locale],
+    () => groupTweetsByGranularity(months, granularity),
+    [months, granularity],
   );
   const activeGroupKey = pickActiveDateGroup(groups, selectedGroupKey || null);
   const activeGroup = groups.find((group) => group.key === activeGroupKey) ?? null;
@@ -120,11 +119,11 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
   const composerMonth = monthFromCreatedAt(form.createdAt);
   const targetMonthLabel = composerMode
     ? composerMonth
-      ? composerMonth
+      ? formatDateGroupLabel(composerMonth, 'month')
       : t('tweets.list')
     : activeGroup
       ? activeGroup.months.length === 1
-        ? activeGroup.months[0]
+        ? formatDateGroupLabel(activeGroup.months[0], 'month')
         : t('tweets.monthCount', { count: activeGroup.months.length })
       : t('tweets.list');
   const stats = {
@@ -170,8 +169,10 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
         method: options.method,
         body: options.body,
         csrfToken,
-        headers:
-          options.revision === undefined ? undefined : { 'If-Match': `"${options.revision}"` },
+        headers: {
+          'Idempotency-Key': crypto.randomUUID(),
+          ...(options.revision === undefined ? {} : { 'If-Match': `"${options.revision}"` }),
+        },
       });
       await loadDashboard(result.month ?? nextMonth);
       toast.success(successMessage);
@@ -181,7 +182,7 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
         router.push('/login');
         return false;
       }
-      toast.error(caught instanceof Error ? caught.message : t('tweets.actionError'));
+      toast.error(isAdminApiError(caught) ? caught.message : t('tweets.actionError'));
       return false;
     } finally {
       setSaving(false);
@@ -249,7 +250,7 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
   return (
     <PageFrame size="full" className="gap-5 px-4 py-5 sm:px-6 lg:px-8">
       <PageHeader
-        eyebrow={`Tweets / ${targetMonthLabel}`}
+        eyebrow={targetMonthLabel}
         title={t('tweets.title')}
         description={t('tweets.description')}
         actions={
@@ -279,11 +280,7 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
         </aside>
         <section className="min-w-0">
           <TweetListPanel
-            monthLabel={
-              activeGroup
-                ? formatDateGroupLabel(activeGroup.key, granularity, locale)
-                : t('tweets.list')
-            }
+            monthLabel={activeGroup?.label ?? t('tweets.list')}
             filter={filter}
             onFilterChange={setFilter}
             onCreate={startCreate}
@@ -307,7 +304,7 @@ export default function TweetsPageClient({ csrfToken, initialSelection }: Tweets
             : t('tweets.new')
         }
         description={
-          editingTweet ? `${t('tweets.currentContent')}: ${editingTweet.id}` : t('tweets.saveHint')
+          editingTweet ? `${t('tweets.currentContent')}：${editingTweet.id}` : t('tweets.saveHint')
         }
       >
         <ComposerPanel

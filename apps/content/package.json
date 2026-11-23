@@ -8,17 +8,21 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run src"
+    "test": "vitest run src",
+    "db:initialize": "node scripts/initialize-db.mjs"
   },
   "dependencies": {
     "@arsvine/authz": "workspace:*",
+    "@arsvine/contracts": "workspace:*",
     "@arsvine/core-db": "workspace:*",
     "@arsvine/env": "workspace:*",
     "@arsvine/observability": "workspace:*",
     "@arsvine/service-health": "workspace:*",
     "@arsvine/site-config": "workspace:*",
     "@fastify/swagger": "^9.5.2",
-    "fastify": "5.12.8"
+    "@sinclair/typebox": "^0.34.41",
+    "fastify": "5.12.8",
+    "file-type": "^22.3.0"
   },
   "devDependencies": {
     "@types/node": "^26.5.1",

@@ -13,7 +13,7 @@ describe('Console control-plane boundary', () => {
   it('requires the host-only OIDC session for the new BFF', async () => {
     const unauthorized = proxy(request('/api/control/library'));
     expect(unauthorized.status).toBe(401);
-    expect((await unauthorized.json()).error.message).toBe('Unauthorized');
+    expect((await unauthorized.json()).error.message).toBe('请先登录。');
 
     const authorized = proxy(request('/api/control/library', '__Host-console_session=session'));
     expect(authorized.status).toBe(200);

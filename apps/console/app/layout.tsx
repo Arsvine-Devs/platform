@@ -1,26 +1,21 @@
 import type { Metadata } from 'next';
-import { cookies } from 'next/headers';
 import { ThemeProvider } from '@/components/theme-provider';
 import { GeistSans } from 'geist/font/sans';
 import { GeistMono } from 'geist/font/mono';
 import { DeveloperTools } from '@/components/projects/developer-tools';
-import { LocaleProvider } from '@/components/i18n/locale-provider';
-import { LOCALE_COOKIE, resolveLocale } from '@/components/i18n/messages';
+import { CONSOLE_LOCALE } from '@/components/i18n/messages';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'Arsvine Console',
-  description: 'Manage Arsvine sites, deployments, and content.',
+  description: '管理 Arsvine 的站点、部署和内容。',
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const locale = resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang={locale} suppressHydrationWarning>
+    <html lang={CONSOLE_LOCALE} suppressHydrationWarning>
       <body className={`${GeistSans.variable} ${GeistMono.variable}`}>
-        <LocaleProvider initialLocale={locale}>
-          <ThemeProvider>{children}</ThemeProvider>
-        </LocaleProvider>
+        <ThemeProvider>{children}</ThemeProvider>
         {process.env.NODE_ENV === 'development' && <DeveloperTools />}
       </body>
     </html>

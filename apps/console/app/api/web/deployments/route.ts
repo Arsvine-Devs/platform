@@ -12,17 +12,17 @@ function result(body: unknown, status: number) {
 
 export async function POST(request: NextRequest) {
   const session = await getSessionFromRequest(request);
-  if (!session) return result({ error: 'Sign in to deploy.' }, 401);
+  if (!session) return result({ error: '请登录后再部署。' }, 401);
   if (
     session.role !== 'owner' ||
     request.headers.get('origin') !== siteConfig.console.origin ||
     !verifyCsrf(request, session)
   ) {
-    return result({ error: 'This session cannot deploy.' }, 403);
+    return result({ error: '当前会话无法发起部署。' }, 403);
   }
 
   const rate = await enforceRateLimit(`deployment:${session.userId}`, 10, 60_000);
-  if (!rate.ok) return result({ error: 'Please wait before requesting another deployment.' }, 429);
+  if (!rate.ok) return result({ error: '部署请求过于频繁，请稍后再试。' }, 429);
 
   const payload = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const { project, environment, runId, commit } = payload ?? {};
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     typeof commit !== 'string' ||
     !/^[0-9a-f]{40}$/.test(commit)
   ) {
-    return result({ error: 'Select a valid build and environment.' }, 400);
+    return result({ error: '请选择有效的构建和部署环境。' }, 400);
   }
 
   try {
@@ -55,10 +55,7 @@ export async function POST(request: NextRequest) {
         : 503;
     return result(
       {
-        error:
-          status === 503
-            ? 'The deployment service is unavailable.'
-            : 'This build could not be deployed.',
+        error: status === 503 ? '部署服务暂时不可用。' : '无法部署此构建。',
       },
       status,
     );
