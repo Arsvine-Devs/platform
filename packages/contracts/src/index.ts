@@ -117,28 +117,4 @@ export type ContentAsset = {
 
 export type PublishedAssetReference = { url: string } | { private: true };
 
-export type MusicTrackDraft = {
-  id: string;
-  title: string;
-  artist: string;
-  audioAssetId: string;
-  artworkAssetId?: string;
-};
-
-export type ApiMusicCollection = {
-  id: "ripple";
-  tracks: MusicTrackDraft[];
-  revision: number;
-  publishedRevision: number | null;
-  updatedAt: string;
-};
-
-export type PublishedMusicTrack = Omit<
-  MusicTrackDraft,
-  "audioAssetId" | "artworkAssetId"
-> & {
-  url: string;
-  artworkUrl?: string;
-};
-
 export const API_VERSION = "v1" as const;

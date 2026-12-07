@@ -46,14 +46,3 @@ CREATE TABLE IF NOT EXISTS mutations (
   result jsonb,
   PRIMARY KEY (actor_id, idempotency_key)
 );
-
-CREATE TABLE IF NOT EXISTS music_collections (
-  id text PRIMARY KEY CHECK (id = 'ripple'),
-  draft jsonb NOT NULL DEFAULT '[]'::jsonb,
-  publication jsonb,
-  revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
-  updated_by text,
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-
-INSERT INTO music_collections (id) VALUES ('ripple') ON CONFLICT DO NOTHING;

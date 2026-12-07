@@ -71,4 +71,19 @@ describe('callControlApi', () => {
       error: { code: 'REVISION_CONFLICT', message: '内容已被更新，请重新加载后再操作。' },
     });
   });
+
+  it('uses one live session read for the Content calls within each request', async () => {
+    fetchMock.mockImplementation(async () => Response.json({}));
+    const url = 'https://console.example.com/api/control/library';
+    const request = new NextRequest(url);
+    await Promise.all([
+      callControlApi(request, '/v1/admin/posts'),
+      callControlApi(request, '/v1/admin/tweets'),
+    ]);
+    expect(getSessionFromRequestMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await callControlApi(new NextRequest(url), '/v1/admin/posts');
+    expect(getSessionFromRequestMock).toHaveBeenCalledTimes(2);
+  });
 });

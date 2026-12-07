@@ -117,9 +117,8 @@ function tweetDashboard(tweets: ApiTweet[]): TweetsDashboardData {
 
 async function get(request: NextRequest, segments: string[]) {
   const route = segments.join('/');
-  if (route === 'assets' || route === 'music') {
-    const path = route === 'assets' ? '/v1/admin/assets' : '/v1/admin/music/ripple';
-    const result = await callControlApi(request, path);
+  if (route === 'assets') {
+    const result = await callControlApi(request, '/v1/admin/assets');
     return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
   }
   if (route === 'library') {
@@ -252,28 +251,12 @@ async function mutation(request: NextRequest, segments: string[]) {
     });
     return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
   }
-  const raw = await request.json().catch(() => ({}));
-
   const assetAction = /^assets\/([a-f0-9-]+)\/(publish|unpublish)$/.exec(route);
   if (assetAction && method === 'POST') {
     const result = await callControlApi(request, '/v1/admin/' + route, { method, requireCsrf });
     return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
   }
-  if (
-    (route === 'music' && method === 'PATCH') ||
-    ((route === 'music/publish' || route === 'music/unpublish') && method === 'POST')
-  ) {
-    const result = await callControlApi(
-      request,
-      '/v1/admin/music/ripple' + route.slice('music'.length),
-      {
-        method,
-        requireCsrf,
-        body: method === 'PATCH' ? raw : undefined,
-      },
-    );
-    return isControlApiSuccess(result) ? controlSuccess(result, result.data) : result.response;
-  }
+  const raw = await request.json().catch(() => ({}));
 
   if (route === 'blog-draft' && method === 'POST') {
     const input = raw as BlogDraftInput;

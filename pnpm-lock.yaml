@@ -405,9 +405,6 @@ importers:
       '@arsvine/authz':
         specifier: workspace:*
         version: link:../../packages/authz
-      '@arsvine/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
       '@arsvine/core-db':
         specifier: workspace:*
         version: link:../../packages/core-db

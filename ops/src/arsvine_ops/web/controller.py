@@ -35,13 +35,11 @@ from .artifacts import (
     unpack,
     validate_manifest,
 )
-from .observation import (
+from .diagnostics import (
     check_origin,
     check_public,
-    infrastructure,
     ingress,
     service_metrics,
-    traffic,
 )
 from .registry import ORIGIN_CA, ORIGIN_PORT, fields, match
 
@@ -239,7 +237,7 @@ class Controller:
                     return row["previous"]
         return deployment
 
-    def observation(self, site, environment_filter: str | None = None):
+    def diagnostics(self, site, environment_filter: str | None = None):
         environments = []
         with ThreadPoolExecutor(max_workers=8) as observers:
             pending = []
@@ -262,7 +260,6 @@ class Controller:
                     protected=bool(target.access_audience),
                     enabled=self.public_probes,
                 )
-                trend = observers.submit(traffic, target.hostname)
                 pending.append(
                     (
                         environment,
@@ -272,10 +269,9 @@ class Controller:
                         service,
                         origin,
                         public,
-                        trend,
                     )
                 )
-            for environment, host, slot, deployment_id, service, origin, public, trend in pending:
+            for environment, host, slot, deployment_id, service, origin, public in pending:
                 readiness = origin.result()
                 metrics = service.result() if service is not None else None
                 environments.append(
@@ -290,7 +286,6 @@ class Controller:
                         ),
                         "origin": readiness,
                         "publicProbe": public.result(),
-                        "traffic": trend.result(),
                         "service": metrics,
                         "ingress": ingress(self.state / "ingress" / f"{slot}.json"),
                     }
@@ -697,25 +692,17 @@ class Api(BaseHTTPRequestHandler):
                     )
                 else:
                     self.json(200, {"builds": controller.github.builds(site, environment)})
-            elif parsed.path == "/v1/observation":
+            elif parsed.path == "/v1/diagnostics":
                 if not site or environment:
                     raise ValueError("Select a registered project")
                 self.json(
                     200,
                     {
-                        "observation": controller.observation(
+                        "diagnostics": controller.diagnostics(
                             site, "preview" if scope == "preview" else None
                         ),
                     },
                 )
-            elif parsed.path == "/v1/infrastructure" and not query:
-                if scope != "owner":
-                    self.json(403, {"error": "Infrastructure observation requires owner access"})
-                else:
-                    self.json(
-                        200,
-                        {"infrastructure": infrastructure(tunnel_enabled=controller.public_probes)},
-                    )
             else:
                 self.json(404, {"error": "Unknown runtime endpoint"})
         except ValueError as error:

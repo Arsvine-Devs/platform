@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import json
 import tarfile
@@ -70,6 +71,23 @@ class SiteReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing index.html"):
             package(self.root, self.service, "preview", "b" * 40, self.root / "failed")
         self.assertFalse((self.root / "failed").exists())
+
+    def test_static_release_precompresses_text_without_touching_originals_or_audio(self):
+        dist = self.root / "dist"
+        dist.mkdir()
+        page = b"<p>Sample page with repeatable markup</p>" * 200
+        (dist / "index.html").write_bytes(page)
+        (dist / "sample.mp3").write_bytes(b"audio" * 2000)
+        out = self.root / "artifacts"
+        package(self.root, self.service, "production", "c" * 40, out)
+
+        with tarfile.open(out / "release.tar") as archive:
+            identity = archive.extractfile("index.html")
+            compressed = archive.extractfile("index.html.gz")
+            assert identity is not None and compressed is not None
+            self.assertEqual(identity.read(), page)
+            self.assertEqual(gzip.decompress(compressed.read()), page)
+            self.assertNotIn("sample.mp3.gz", archive.getnames())
 
     def test_next_monorepo_package_includes_static_and_public_next_to_server(self):
         service: Site = {

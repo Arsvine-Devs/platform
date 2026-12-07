@@ -2,7 +2,7 @@
 
 `@arsvine/site-config` owns the source-controlled service topology: stable
 origins, service display names, OAuth endpoint derivation, Passkey origin,
-resource identifiers, and the published-content pointer key. It contains no
+resource identifiers, and the shared media origin and audio catalog path. It contains no
 credentials and does not load dotenv.
 
 Deployment secrets, database URLs, storage credentials, session keys, local

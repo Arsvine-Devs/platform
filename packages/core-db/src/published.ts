@@ -60,11 +60,8 @@ const indexQuery = `
 `;
 
 type VariantRow = {
-  slug: string;
   date: string;
   updatedAt: string;
-  accessMode: PostDraft["accessMode"];
-  accessGroup: string | null;
   tags: string[];
   variant: ApiPostVariant;
   assets: { id: string; extension: string; visibility: string }[];
@@ -72,15 +69,10 @@ type VariantRow = {
 
 export const publishedContent = {
   async ready() {
-    const {
-      rows: [state],
-    } = await getContentDb().query<{ music: string | null }>(`
+    await getContentDb().query(`
       SELECT (SELECT id FROM posts LIMIT 1), (SELECT id FROM tweets LIMIT 1),
-        (SELECT id FROM assets LIMIT 1), (SELECT actor_id FROM mutations LIMIT 1),
-        (SELECT id FROM music_collections WHERE id = 'ripple') AS music
+        (SELECT id FROM assets LIMIT 1), (SELECT actor_id FROM mutations LIMIT 1)
     `);
-    if (!state.music)
-      throw new Error("The Ripple music collection is unavailable.");
   },
 
   async posts() {
@@ -108,36 +100,54 @@ export const publishedContent = {
   ) {
     const {
       rows: [row],
-    } = await getContentDb().query<VariantRow>(
+    } = await getContentDb().query<{
+      accessMode: PostDraft["accessMode"];
+      selected: VariantRow | null;
+    }>(
       `
-      SELECT $1::text AS slug, publication->'draft'->>'date' AS date,
-        publication->>'updatedAt' AS "updatedAt",
-        publication->'draft'->>'accessMode' AS "accessMode",
-        publication->'draft'->>'accessGroup' AS "accessGroup",
-        publication->'draft'->'tags' AS tags,
-        variant,
-        coalesce((SELECT jsonb_agg(jsonb_build_object(
-          'id', assets.id, 'extension', assets.extension, 'visibility', assets.visibility
-        )) FROM assets WHERE (publication->'assetIds') ? assets.id::text), '[]'::jsonb) AS assets
+      SELECT publication->'draft'->>'accessMode' AS "accessMode",
+        row_to_json(chosen) AS selected
       FROM posts
-      CROSS JOIN LATERAL jsonb_array_elements(publication->'draft'->'variants') AS variant
-      WHERE publication->'draft'->>'slug' = $1
-        AND variant->>'locale' = $2
-        AND publication->'draft'->>'accessMode' = $3
-        AND (publication->'draft'->>'accessGroup') IS NOT DISTINCT FROM $4
+      LEFT JOIN LATERAL (
+        SELECT publication->'draft'->>'date' AS date,
+          publication->>'updatedAt' AS "updatedAt",
+          publication->'draft'->'tags' AS tags,
+          variant,
+          coalesce((
+            SELECT jsonb_agg(jsonb_build_object(
+              'id', assets.id, 'extension', assets.extension, 'visibility', assets.visibility
+            ))
+            FROM assets WHERE id = ANY(ARRAY(
+              SELECT jsonb_array_elements_text(publication->'assetIds')::uuid
+            ))
+          ), '[]'::jsonb) AS assets
+        FROM jsonb_array_elements(publication->'draft'->'variants') AS variant
+        WHERE variant->>'locale' = $2
+          AND publication->'draft'->>'accessMode' = $3
+          AND (publication->'draft'->>'accessGroup') IS NOT DISTINCT FROM $4
+      ) AS chosen ON true
+      WHERE publication IS NOT NULL AND publication->'draft'->>'slug' = $1
     `,
       [slug, locale, mode, group],
     );
     if (!row) return null;
+    if (mode === "public" && row.accessMode === "totp") return "protected";
+    const { selected } = row;
+    if (!selected) return null;
 
     const assets: Record<string, PublishedAssetReference> = {};
-    const available = new Map(row.assets.map((asset) => [asset.id, asset]));
-    for (const id of markdownAssets(row.variant.bodyMarkdown)) {
-      const asset = available.get(id);
-      if (asset?.visibility === "public") assets[id] = { url: assetUrl(asset) };
-      else if (asset && mode === "totp") assets[id] = { private: true };
+    if (selected.assets.length) {
+      const available = new Map(
+        selected.assets.map((asset) => [asset.id, asset]),
+      );
+      for (const id of markdownAssets(selected.variant.bodyMarkdown)) {
+        const asset = available.get(id);
+        if (asset?.visibility === "public")
+          assets[id] = { url: assetUrl(asset) };
+        else if (asset && mode === "totp") assets[id] = { private: true };
+      }
     }
-    const { title, excerpt, bodyMarkdown, originLocale } = row.variant;
+    const { title, excerpt, bodyMarkdown, originLocale } = selected.variant;
 
     return {
       slug,
@@ -146,10 +156,10 @@ export const publishedContent = {
       excerpt,
       bodyMarkdown,
       ...(originLocale ? { originLocale } : {}),
-      date: row.date,
-      updatedAt: row.updatedAt,
+      date: selected.date,
+      updatedAt: selected.updatedAt,
       access: { mode, ...(group ? { group } : {}) },
-      tags: row.tags,
+      tags: selected.tags,
       assets,
     };
   },

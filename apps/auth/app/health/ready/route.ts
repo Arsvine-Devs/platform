@@ -1,6 +1,6 @@
 import { readEnv } from "@arsvine/env";
 import { healthHeaders, readyBody } from "@arsvine/service-health";
-import { probeAuthDatabase } from "../../../lib/auth";
+import { probeAuthDatabase } from "../../../lib/auth-database.ts";
 
 export async function GET() {
   const missing = [

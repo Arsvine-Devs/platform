@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import {
   access,
   copyFile,
@@ -9,7 +9,6 @@ import {
   mkdir,
   mkdtemp,
   open,
-  readFile,
   rmdir,
   stat,
   unlink,
@@ -173,12 +172,19 @@ export async function stageAssetUpload() {
 }
 
 async function syncPath(path: string) {
-  const handle = await open(path);
+  // Windows can flush a regular file only through a writable handle.
+  const handle = await open(path, process.platform === "win32" ? "r+" : "r");
   try {
     await handle.sync();
   } finally {
     await handle.close();
   }
+}
+
+async function fileSha256(path: string) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
 }
 
 async function materialize(
@@ -202,9 +208,7 @@ async function materialize(
     if (
       !info.isFile() ||
       info.size !== row.byte_length ||
-      createHash("sha256")
-        .update(await readFile(destination))
-        .digest("hex") !== row.sha256
+      (await fileSha256(destination)) !== row.sha256
     ) {
       throw new Error("The asset destination contains unexpected bytes.");
     }
@@ -326,8 +330,6 @@ export async function changeAssetPublication(
         `SELECT 1 WHERE EXISTS (
           SELECT 1 FROM posts WHERE publication->'draft'->>'accessMode' = 'public'
             AND (publication->'assetIds') ? $1
-        ) OR EXISTS (
-          SELECT 1 FROM music_collections WHERE (publication->'assetIds') ? $1
         )`,
         [id],
       );

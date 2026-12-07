@@ -4,7 +4,7 @@ type Messages = Record<string, string>;
 
 const messages: Messages = {
   'nav.projects': '站点项目',
-  'nav.media': '素材与曲库',
+  'nav.media': '素材',
   'nav.library': '内容库',
   'nav.blog': '文章',
   'nav.tweets': '短帖',

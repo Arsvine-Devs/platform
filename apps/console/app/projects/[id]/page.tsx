@@ -14,10 +14,9 @@ import styles from '@/components/projects/operations.module.css';
 import { getSessionFromCookieStore } from '@/lib/auth';
 import {
   listWebBuilds,
-  grafanaUrl,
   listWebDeployments,
   listWebProjects,
-  observeWebProject,
+  diagnoseWebProject,
   type WebEnvironment,
 } from '@/lib/web-ops';
 
@@ -68,21 +67,16 @@ export default async function ProjectPage({
     readOnly || (requested === 'preview' && project.preview) ? 'preview' : 'production';
   const target = environment === 'preview' ? project.preview : project.production;
   if (!target) notFound();
-  const [builds, deployments, observation] = await Promise.all([
+  const [builds, deployments, diagnostics] = await Promise.all([
     !readOnly && section === 'deployments'
       ? listWebBuilds(id, environment).catch(() => null)
       : Promise.resolve(null),
     listWebDeployments(id, environment).catch(() => null),
-    section === 'deployments' ? Promise.resolve(null) : observeWebProject(id).catch(() => null),
+    section === 'deployments' ? Promise.resolve(null) : diagnoseWebProject(id).catch(() => null),
   ]);
-  const runtime = observation?.environments.find((entry) => entry.environment === environment);
-  const traffic = runtime?.traffic;
-  const requests = traffic?.requests;
-  const errors = traffic?.errors5xx;
-  const trafficWindow = traffic ? Math.round(traffic.windowSeconds / 60) : null;
+  const runtime = diagnostics?.environments.find((entry) => entry.environment === environment);
   const origin = runtime?.origin;
   const publicProbe = runtime?.publicProbe;
-  const metricsLink = grafanaUrl();
   const running =
     deployments?.some(({ status }) => status === 'queued' || status === 'deploying') ?? false;
   const current = deployments?.find(({ id }) => id === target.activeDeploymentId);
@@ -163,36 +157,7 @@ export default async function ProjectPage({
                 <span className={styles.subtle}>公网入口</span>
                 <strong>{publicEntryState(publicProbe)}</strong>
               </div>
-              <div className={styles.card}>
-                <span className={styles.subtle}>源站请求数</span>
-                <strong>
-                  {requests ?? (traffic?.state === 'no_samples' ? '暂无样本' : '暂不可用')}
-                </strong>
-                {trafficWindow !== null && <small>最近 {trafficWindow} 分钟</small>}
-              </div>
-              <div className={styles.card}>
-                <span className={styles.subtle}>源站延迟（P95）</span>
-                <strong>
-                  {traffic?.p95Milliseconds == null
-                    ? '暂无样本'
-                    : `${Math.round(traffic.p95Milliseconds)} ms`}
-                </strong>
-              </div>
-              <div className={styles.card}>
-                <span className={styles.subtle}>源站 5xx 请求数</span>
-                <strong>
-                  {errors ?? (traffic?.state === 'no_samples' ? '暂无样本' : '暂不可用')}
-                </strong>
-              </div>
             </div>
-
-            {metricsLink && (
-              <p>
-                <a className={styles.actionLink} href={metricsLink}>
-                  打开 Grafana
-                </a>
-              </p>
-            )}
           </>
         )}
 

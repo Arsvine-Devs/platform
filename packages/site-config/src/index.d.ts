@@ -7,11 +7,6 @@ export type ServiceOrigins = {
   readonly status: string;
 };
 
-export type CatalogNamespaces = {
-  readonly realmAssets: string;
-  readonly ripple: string;
-};
-
 export type SiteConfig = {
   readonly realm: {
     readonly origin: string;
@@ -22,7 +17,10 @@ export type SiteConfig = {
     readonly origin: string;
     readonly healthLivePath: string;
     readonly healthReadyPath: string;
-    readonly musicApiPath: string;
+  };
+  readonly media: {
+    readonly origin: string;
+    readonly audioCatalogPath: string;
   };
   readonly console: {
     readonly origin: string;
@@ -70,5 +68,4 @@ export declare function internalServiceUrl(
   service: keyof ServiceOrigins,
   publicUrl?: string,
 ): string;
-export declare const catalogNamespaces: CatalogNamespaces;
 export declare const siteConfig: SiteConfig;

@@ -12,6 +12,8 @@ type ControlApiFailure = { response: NextResponse; session?: AuthenticatedSessio
 
 export type ControlApiResult = ControlApiSuccess | ControlApiFailure;
 
+const requestSessions = new WeakMap<NextRequest, ReturnType<typeof getSessionFromRequest>>();
+
 const contentErrorMessages = new Map([
   ['AUTH_REQUIRED', '请先登录。'],
   ['AUTH_INVALID', '登录已失效，请重新登录。'],
@@ -47,7 +49,12 @@ export async function callControlApi(
 ): Promise<ControlApiResult> {
   let session;
   try {
-    session = await getSessionFromRequest(request);
+    let sessionRead = requestSessions.get(request);
+    if (!sessionRead) {
+      sessionRead = getSessionFromRequest(request);
+      requestSessions.set(request, sessionRead);
+    }
+    session = await sessionRead;
   } catch {
     return {
       response: failure(503, '登录服务暂时不可用。', 'AUTH_UNAVAILABLE'),

@@ -27,8 +27,6 @@ corepack pnpm --filter @arsvine/content dev
 | `/v1/admin/assets/:id/file`                  | GET 受管理权限约束的文件，支持单范围请求。                                                           |
 | `/v1/admin/assets/:id/publish`、`/unpublish` | POST 将素材发布到静态 CDN 或撤下独立公开文件。                                                       |
 
-Ripple 播单通过 `GET/PATCH /v1/admin/music/ripple` 编辑。提交 `tracks` 替换整张列表，每项包含 `id`、`title`、`artist`、`audioAssetId` 以及可选的 `artworkAssetId`。发布、撤下使用 `POST /v1/admin/music/ripple/publish` 与 `POST /v1/admin/music/ripple/unpublish`。公开播放器读取 `/v1/music/ripple`。
-
 编辑、发布和撤下对象时将最新响应的 `ETag` 送入 `If-Match`。创建、发布和撤下操作还需要 `Idempotency-Key`，重试同一操作时沿用原键及参数。版本冲突返回 `412`，同键用于其他操作返回 `409`。文章工作稿与公开稿独立，管理响应中的 `publishedRevision` 指向当前公开稿。
 
 作者权限由已验证的 OAuth 客户端、角色和 scopes 共同确定。编辑可管理工作稿。发布和撤稿需要拥有发布权限。机器访问范围由 `CONTENT_CLIENT_GRANTS` 按客户端和集合指定。

@@ -1,14 +1,14 @@
 {
   "name": "@arsvine/site-config",
   "version": "0.2.0",
-  "description": "Canonical Arsvine service origins, OIDC topology, and catalog namespaces",
+  "description": "Canonical Arsvine service origins, OIDC topology, and media endpoints",
   "type": "module",
   "main": "src/index.mjs",
   "types": "src/index.d.ts",
   "exports": {
     ".": {
       "types": "./src/index.d.ts",
-      "import": "./src/index.mjs"
+      "default": "./src/index.mjs"
     }
   },
   "files": [

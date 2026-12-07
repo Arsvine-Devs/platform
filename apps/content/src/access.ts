@@ -8,7 +8,7 @@ import {
 import { readEnv, readEnvList } from "@arsvine/env";
 import { internalServiceUrl, siteConfig } from "@arsvine/site-config";
 
-type Collection = "posts" | "tweets" | "assets" | "ripple";
+type Collection = "posts" | "tweets" | "assets";
 type Scope =
   | "content:read"
   | "content:write"

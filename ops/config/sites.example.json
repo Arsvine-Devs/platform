@@ -52,7 +52,6 @@
       ],
       "dependencies": ["auth", "content"],
       "localServices": ["postgres", "valkey"],
-      "media": "realm",
       "production": {
         "hostname": "arsvine.com",
         "port": 12008,
@@ -66,7 +65,6 @@
       "productionRef": "dev/system-unify-2026-10",
       "healthPath": "/",
       "capabilities": ["public-media"],
-      "media": "ripple",
       "production": { "hostname": "ripple.arsvine.com" }
     }
   ]

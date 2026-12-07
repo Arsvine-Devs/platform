@@ -32,12 +32,10 @@ AUTH_PATHS = (
 )
 
 
-def conditions(hosts, *, path=None, prefix=None):
+def conditions(hosts, *, prefix=None):
     target = "http.host in {" + " ".join(json.dumps(host) for host in sorted(hosts)) + "}"
     if prefix is not None:
         return f"({target} and starts_with(http.request.uri.path, {json.dumps(prefix)}))"
-    if path is not None:
-        return f"({target} and http.request.uri.path eq {json.dumps(path)})"
     return f"({target})"
 
 
@@ -47,8 +45,8 @@ def policy(sites, desired_edge, rate_limit, *, asset_hostname=None):
         zone_id: {
             "web": set(),
             "protected": set(),
-            "realm": set(),
-            "ripple": set(),
+            "static": set(),
+            "node": set(),
             "identity": set(),
         }
         for zone_id in enrolled.values()
@@ -60,8 +58,8 @@ def policy(sites, desired_edge, rate_limit, *, asset_hostname=None):
             group = groups[enrolled[target.hostname]]
             if target.access_audience:
                 group["protected"].add(target.hostname)
-            if site.media:
-                group[site.media].add(target.hostname)
+            else:
+                group[site.runtime].add(target.hostname)
             if "identity" in site.capabilities or site.id == "realm":
                 group["identity"].add(target.hostname)
     zones = []
@@ -69,12 +67,15 @@ def policy(sites, desired_edge, rate_limit, *, asset_hostname=None):
         cache_conditions = []
         if group["protected"]:
             cache_conditions.append(conditions(group["protected"]))
-        if group["realm"]:
-            cache_conditions.append(conditions(group["realm"], prefix="/media/"))
-        if group["ripple"]:
-            cache_conditions.append(conditions(group["ripple"], path="/api/music"))
         entries = []
+        public = []
         if asset_hostname and enrolled.get(asset_hostname) == zone_id:
+            public.append(conditions({asset_hostname}, prefix="/media/"))
+        if group["static"]:
+            public.append(conditions(group["static"], prefix="/assets/"))
+        if group["node"]:
+            public.append(conditions(group["node"], prefix="/_next/static/"))
+        if public:
             entries.append(
                 {
                     "phase": CACHE_PHASE,
@@ -82,9 +83,10 @@ def policy(sites, desired_edge, rate_limit, *, asset_hostname=None):
                         "ref": ASSET_CACHE_REF,
                         "enabled": True,
                         "action": "set_cache_settings",
-                        "description": "Arsvine CDN: follow origin caching for public files",
-                        "expression": conditions({asset_hostname}, prefix="/media/")
-                        + ' and http.request.method in {"GET" "HEAD"}',
+                        "description": "Arsvine Web: follow origin caching for public files",
+                        "expression": "("
+                        + " or ".join(public)
+                        + ') and http.request.method in {"GET" "HEAD"}',
                         "action_parameters": {
                             "cache": True,
                             "edge_ttl": {"mode": "bypass_by_default"},
@@ -101,7 +103,7 @@ def policy(sites, desired_edge, rate_limit, *, asset_hostname=None):
                         "ref": CACHE_REF,
                         "enabled": True,
                         "action": "set_cache_settings",
-                        "description": "Arsvine Web: bypass shared cache for protected sites and media",
+                        "description": "Arsvine Web: bypass shared cache for protected sites",
                         "expression": " or ".join(cache_conditions),
                         "action_parameters": {"cache": False},
                     },

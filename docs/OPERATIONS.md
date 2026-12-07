@@ -26,6 +26,6 @@ sudo "$(command -v node)" --env-file=/etc/arsvine-web/env/content-production.env
 
 ## 内容发布
 
-Content 保存编辑和发布状态，从已发布数据提供公开文章、短帖和曲库。素材先进入私有目录，发布后通过 CDN 的 `/media/content/` 路径提供。草稿、私有素材和受保护的文章正文由 Content 鉴权。
+Content 保存编辑和发布状态，并提供公开文章与短帖。素材先进入私有目录，发布后通过 CDN 的 `/media/content/` 路径提供。平台通过同一个 CDN 发布[应用共用文件与清单](../ops/WEB.md#公开资源发布)。草稿、私有素材和受保护的文章正文由 Content 鉴权。
 
 [公共状态页](https://status.arsvine.com) 从外部探测站点。诊断请求时可用 Console 的应用状态与请求标识关联 Cloudflare 安全事件。

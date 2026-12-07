@@ -13,23 +13,11 @@ import {
   jwt,
   twoFactor,
 } from "better-auth/plugins";
-import { Pool } from "pg";
+import type { Pool } from "pg";
 import { readEnv, readEnvList } from "@arsvine/env";
 import { siteConfig } from "@arsvine/site-config";
+import { getAuthDatabase } from "./auth-database.ts";
 
-const databaseUrl = readEnv("AUTH_DATABASE_URL");
-const pool = databaseUrl
-  ? new Pool({
-      connectionString: databaseUrl,
-      max: 5,
-      connectionTimeoutMillis: 3000,
-    })
-  : null;
-
-export async function probeAuthDatabase() {
-  if (!pool) throw new Error("Auth database is unavailable");
-  await pool.query("SELECT 1");
-}
 const authBaseUrl = siteConfig.auth.origin;
 const authIssuer = siteConfig.auth.issuer;
 const authDisplayName = siteConfig.auth.displayName;
@@ -163,7 +151,9 @@ function createAuth(database: Pool, secret: string) {
 
 export function getAuth() {
   const secret = readEnv("BETTER_AUTH_SECRET");
-  if (!pool || !secret || trustedOrigins.length === 0) return null;
+  if (!secret || trustedOrigins.length === 0) return null;
+  const pool = getAuthDatabase();
+  if (!pool) return null;
   instance ??= createAuth(pool, secret);
   return instance;
 }

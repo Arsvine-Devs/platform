@@ -8,7 +8,7 @@ GitHub Actions 构建网站。部署控制器从已登记的 Actions 运行拉�
 | -------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------ |
 | Cloudflare DNS、TLS、WAF 与 Web Tunnel | 公网访客、Console、预览       | 公网入口依赖这条链路。本机源站可用私有 CA 独立检查。                                             |
 | Caddy 与公开文件树                     | 全部 Web 主机、CDN、Ripple    | 网关中断影响 Web 入口。CDN 使用同一个网关和磁盘，可以独立于 Realm、Auth 和数据库提供已发布文件。 |
-| PostgreSQL                             | Auth、Content、Realm 访客统计 | Auth 登录和 Content 的编辑、公开资料与曲库依赖数据库。静态资源和 Ripple 页面仍可访问。           |
+| PostgreSQL                             | Auth、Content、Realm 访客统计 | Auth 登录和 Content 编辑、公开文章与短帖依赖数据库。CDN 继续提供已发布的文件。                   |
 | Valkey                                 | Realm 验证码及 Console 的限流 | 这些限流使用同环境 Redis 协议连接，断连时由单个应用实例在进程内执行。                            |
 | GitHub Actions 与本机发布控制器        | Console 部署页面、运维人员    | 暂时无法取新制品或提交发布，正在运行的站点继续处理访问。                                         |
 
@@ -17,7 +17,7 @@ GitHub Actions 构建网站。部署控制器从已登记的 Actions 运行拉�
 | Auth    | 自己的 PostgreSQL 数据库，签发 OIDC 身份和服务令牌。                                                                                                                       |
 | Content | 自己的 PostgreSQL 数据库及媒体存储。编辑、发布和受保护资料校验 Auth 令牌，公开内容可直接从数据库服务。                                                                     |
 | Realm   | 本地 Catalog、CDN 和 Content。作品及经历来自站点数据，博客及短帖按请求读取。保护正文另外需要 Realm 访问凭证及 Content 服务授权。Content 失联时内容聚合页仍显示作品和经历。 |
-| Ripple  | 静态制品由 Caddy 提供。同源曲库接口代理到同环境 Content，公开音频和封面使用 CDN。曲库或音频不可用时产品站仍可打开。                                                        |
+| Ripple  | 静态制品由 Caddy 提供。播放器使用和 Realm 相同的公开媒体与清单。                                                                                                           |
 | Console | Auth、Content 与本机发布套接字。内容操作和发布各有权限检查。                                                                                                               |
 
 Web 与 VPN 各自拥有服务账号、启动单元和防火墙表。宿主机与物理资源同机共享。生产与预览分别拥有应用账号、PostgreSQL 角色、缓存凭据与媒体目录。
@@ -61,7 +61,7 @@ Realm 生产站的 `redirectAliases` 为已登记别名提供 308 跳转。示�
 
 预览试点用 `edge-plan --preview ripple` 查看对应域名，再用 `sync-edge --preview ripple` 发布这一条路由。同步核验该预览源站的 TLS 健康，保留 Tunnel 的其他路由，并仅查询和补齐这一条预览 DNS 记录。
 
-`web.pyz security-plan` 输出扫描拦截、Cache Rules 和可选登录限流。扫描规则仅覆盖 Web 登记主机上的私有配置和未使用软件路径。`web.pyz sync-security` 使用 `credentials/edge-security-token` 按引用标识更新规则。Access 入口和曲库 JSON 绕过共享缓存。Free 方案的现有单条限流匹配登录、Passkey 和 TOTP 验证路径，同时保留泄露凭据检测。同一 IP 在 10 秒内超过 5 次时阻断 10 秒。支持 Host 和 Method 的方案可用 `--rate-limit host-post` 收窄验证请求范围。边缘 TLS 下限为 1.2，HSTS 规则匹配 Web 主机和状态页。Cloudflare 承担边缘托管防护与 DDoS 防护。
+`web.pyz security-plan` 输出扫描拦截、Cache Rules 和可选登录限流。`web.pyz sync-security` 使用 `credentials/edge-security-token` 更新规则。Cloudflare 根据源站响应缓存公开 CDN 文件、Vite 构建资源和 Next 静态资源。Cloudflare Access 入口绕过共享缓存。Free 方案的单条限流匹配登录、Passkey 和 TOTP 验证路径，同时保留泄露凭据检测。同一 IP 在 10 秒内超过 5 次时阻断 10 秒。支持 Host 和 Method 的方案可用 `--rate-limit host-post` 收窄验证请求范围。边缘 TLS 下限为 1.2，HSTS 规则匹配 Web 主机和状态页。
 
 Web 安装程序通过 `arsvine-web-guard.service` 更新独立的 nftables 表。管理员更新宿主机其他防火墙表时应使用各自的规则入口，系统级规则集刷新会一并删除 Web 和 VPN 的表。
 
@@ -91,25 +91,22 @@ Node 服务通过站点登记的 `dependencies` 访问同环境的本机服务�
 
 - Content 的账号拥有同环境数据库。宿主机通过 `CONTENT_DATABASE_URL` 提供独立连接，在 Content 启动前按[日常操作](../docs/OPERATIONS.md)初始化表。Content 分别写入 `media/<env>/content-private` 和 `media/<env>/public/content`。发布暂存留在公开卷的私有子目录，Caddy 通过环境媒体组读取已发布文件并隐藏点目录。
 - Realm 从 `/var/lib/arsvine-web/media/<env>/private/realm/catalog/current.json` 读取当前 Catalog 版本。公开树由 root 写入，组为 `ars-web-media-live` 或 `ars-web-media-pr`，目录建议用 `2750`，文件用 `0640`。Realm 私有 Catalog 树的读取组是 `aw-realm-live` 或 `aw-realm-pr`，Caddy 只读取公开树。
-- 登记表的 `assets.hostname` 为公共资产入口。Caddy 将其 `/media/*` 映射到生产公开文件树，支持匿名跨域读取、条件请求和 Range。带摘要的文件可长期缓存，Content 托管资产的 `/media/content/*` 使用 `no-store`，以便撤销立即生效。Realm 预览通过 Access 保护的预览主机读取预览文件。
-- Ripple 的 `GET/HEAD /api/music` 代理到同环境 Content 的 `/v1/music/ripple`。Console 的 `POST /api/control/assets` 和 Content 的上传入口允许最多 32 MiB。Console 其他路径的请求体上限为 4 MiB。
+- Console 的 `POST /api/control/assets` 和 Content 的上传入口允许最多 32 MiB。Console 其他路径的请求体上限为 4 MiB。
 
-## 运行观测
+## 公开资源发布
 
-在宿主安装 Prometheus、Prometheus Node Exporter 和 Grafana 后，以管理员身份运行 `/usr/local/libexec/arsvine-ops/web.pyz install-observation`。三个独立服务使用 `arsvine-observation.slice`，本地 Prometheus 的数据保留 14 天，磁盘保留目标为 512 MB。
+站点登记表的 `assets.hostname` 指向 `cdn.arsvine.com`。Caddy 的 `/media/*` 提供同一个公开文件树，支持跨域读取、条件请求和 Range。带内容摘要的文件缓存一年，`/media/shared/*.json` 在 Cloudflare 边缘缓存五分钟。Content 的可撤回素材 `/media/content/*` 使用 `no-store`。预览素材由 Cloudflare Access 保持在同环境的公开文件树。
 
-只需 Console 中的指标摘要时，安装 Prometheus 和 Node Exporter 后运行 `install-observation --collectors-only`。该命令配置采集和指标存储，已有的 Grafana 服务继续按原配置运行。
+应用共用的清单由平台发布。JSON 中的 `{ "asset": "content/example.webp" }` 指向已公开文件树内的相对路径。发布会将引用转换为内容寻址的 CDN URL，相同文件只写入一个对象。所有对象就绪后，清单才切换。部署两个播放器之前，在宿主机发布共享音频清单。
 
-| Loopback 端口 | 用途                   |
-| ------------- | ---------------------- |
-| 19190         | Prometheus 本机查询    |
-| 19191         | Node Exporter          |
-| 19192         | Caddy 私有指标         |
-| 19193         | Grafana                |
-| 20241         | Cloudflare Tunnel 指标 |
+```sh
+sudo /usr/local/libexec/arsvine-ops/web.pyz publish-media-catalog audio /path/to/audio.json
+```
 
-Grafana 绑定 `127.0.0.1:19193`，使用本地认证。首次安装生成私有管理员密码文件 `/etc/arsvine-web/credentials/grafana-admin-password`，并预置 Prometheus 数据源与 Arsvine Web 仪表板。通过获准的 SSH 转发访问 Grafana。可在 Console 的 `WEB_GRAFANA_URL` 配置中登记这个运行入口。
+清单源码见 [audio.json](config/audio.json)。两个应用从 `/media/shared/audio.json` 读取当前清单。任何供多个站点访问的公开 CDN 路径都应使用相同的 Cloudflare 缓存策略。
 
-Console 通过本机 Unix 套接字读取发布、宿主资源和站点摘要。源站就绪与公网探测分别显示，Access 登录挑战有独立状态。请求数和 5xx 来自最近一小时的 Caddy 源站指标。入口日志样本最多返回 50 条，并移除查询字符串、凭据和请求头。历史趋势在 Grafana 查看。
+## 故障诊断
+
+Console 的项目详情通过本机 Unix 套接字检查源站就绪和公网入口，区分 Cloudflare Access 登录挑战。入口日志最多返回 50 条，过滤查询字符串、凭据和请求头。主机侧使用 `web.pyz doctor --json` 查看就绪状态和进程资源，使用 systemd 日志排查网关或 Tunnel。
 
 本机检查可运行 `uv run --project ops pytest ops/tests/test_web_runtime.py`。

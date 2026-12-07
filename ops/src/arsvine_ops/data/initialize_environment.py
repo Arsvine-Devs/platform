@@ -170,7 +170,6 @@ def seed_empty(environment: str) -> None:
         seed_files(
             private,
             {
-                f"{directory}/audio.json": [],
                 f"{directory}/home.json": [],
                 f"{directory}/works.json": [],
                 f"{directory}/links.json": [],

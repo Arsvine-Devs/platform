@@ -14,7 +14,6 @@ import { authenticate } from "./access.js";
 import { registerAssetRoutes } from "./asset-routes.js";
 import { registerAuthoringRoutes } from "./authoring-routes.js";
 import { notFound, protectedGroup, RequestError } from "./http.js";
-import { registerMusicRoutes } from "./music-routes.js";
 
 const dataStatuses = {
   NOT_FOUND: 404,
@@ -92,8 +91,7 @@ export function buildContentServer(
   app.get("/health/live", async () => liveBody("content"));
   app.get("/health/ready", async (_request, reply) => {
     try {
-      await content.ready();
-      await checkAssetStorage();
+      await Promise.all([content.ready(), checkAssetStorage()]);
       return readyBody("content");
     } catch {
       return reply.code(503).send({ status: "not_ready", service: "content" });
@@ -118,12 +116,10 @@ export function buildContentServer(
         params.locale,
         "public",
       );
-      if (variant) return { variant };
-      const post = await content.post(params.slug);
-      if (post?.access.mode === "totp") {
+      if (variant === "protected") {
         return reply.code(403).send({ error: { code: "PROTECTED_CONTENT" } });
       }
-      return notFound();
+      return variant ? { variant } : notFound();
     },
   );
   app.get<{ Params: VariantParams }>(
@@ -137,7 +133,7 @@ export function buildContentServer(
         "totp",
         protectedGroup(request),
       );
-      return variant ? { variant } : notFound();
+      return variant && variant !== "protected" ? { variant } : notFound();
     },
   );
 
@@ -154,7 +150,6 @@ export function buildContentServer(
   );
 
   registerAuthoringRoutes(app, auth);
-  registerMusicRoutes(app, auth);
   app.register(registerAssetRoutes, { auth });
   return app;
 }

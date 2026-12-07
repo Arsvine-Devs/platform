@@ -263,19 +263,6 @@
       "usedBy": ["apps/content/src/access.ts"],
       "description": "Scope and collection grants for machine identities.",
       "failureBehavior": "The affected Content operation is unavailable."
-    },
-    {
-      "key": "WEB_GRAFANA_URL",
-      "services": ["console"],
-      "exampleFiles": ["apps/console/.env.example"],
-      "requiredness": "optional",
-      "secret": false,
-      "format": "HTTPS URL or a local forwarded HTTP URL",
-      "example": "http://127.0.0.1:19193",
-      "scopes": ["local", "production"],
-      "usedBy": ["apps/console/lib/web-ops.ts"],
-      "description": "Optional private Grafana link for project and infrastructure diagnosis.",
-      "failureBehavior": "The Grafana link is omitted with missing or invalid settings."
     }
   ]
 }

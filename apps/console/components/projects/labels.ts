@@ -1,6 +1,6 @@
-import type { WebDeployment, WebEnvironment, WebObservation, WebProject } from '@/lib/web-ops';
+import type { WebDeployment, WebEnvironment, WebDiagnostics, WebProject } from '@/lib/web-ops';
 
-type EnvironmentObservation = WebObservation['environments'][number];
+type EnvironmentDiagnostics = WebDiagnostics['environments'][number];
 
 export const deploymentStatus: Record<WebDeployment['status'], string> = {
   queued: '排队中',
@@ -19,7 +19,7 @@ export const runtimeName: Record<WebProject['runtime'], string> = {
   static: '静态站点',
 };
 
-export function applicationState(probe?: EnvironmentObservation['origin']) {
+export function applicationState(probe?: EnvironmentDiagnostics['origin']) {
   switch (probe?.state) {
     case 'ready':
       return '已就绪';
@@ -30,7 +30,7 @@ export function applicationState(probe?: EnvironmentObservation['origin']) {
   }
 }
 
-export function publicEntryState(probe?: EnvironmentObservation['publicProbe']) {
+export function publicEntryState(probe?: EnvironmentDiagnostics['publicProbe']) {
   switch (probe?.state) {
     case 'reachable':
       return '可访问';

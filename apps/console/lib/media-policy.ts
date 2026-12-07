@@ -1,5 +1,7 @@
+import { siteConfig } from '@arsvine/site-config';
+
 export const mediaImageSources = [
-  'https://cdn.arsvine.com/media/',
+  `${siteConfig.media.origin}/media/`,
   'https://preview-realm.arsvine.com/media/',
 ] as const;
 

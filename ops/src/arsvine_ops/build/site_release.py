@@ -1,6 +1,7 @@
 """Validate site declarations and assemble deployable artifacts."""
 
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -20,6 +21,7 @@ HOSTNAME = re.compile(r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z
 BRANCH = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_./-]{0,199}")
 HEALTH = re.compile(r"/[a-zA-Z0-9/_-]*")
 PACKAGE = re.compile(r"(?:@[a-z0-9-]+/)?[a-z0-9][a-z0-9.-]*")
+COMPRESSIBLE = {".html", ".css", ".js", ".mjs", ".json", ".svg", ".xml", ".txt", ".wasm"}
 
 
 class Build(TypedDict):
@@ -181,6 +183,7 @@ def add_directory(
     destination: str = "",
     *,
     omit: Set[PurePosixPath] = frozenset(),
+    precompress: bool = False,
 ) -> None:
     directory = directory.resolve(strict=True)
     prefix = PurePosixPath(destination)
@@ -215,6 +218,15 @@ def add_directory(
             entry.mode = 0o755 if attributes.st_mode & 0o111 else 0o644
             with path.open("rb") as stream:
                 archive.addfile(entry, stream)
+            if precompress and path.suffix in COMPRESSIBLE and 1024 <= entry.size <= 16 * 1024**2:
+                data = gzip.compress(path.read_bytes(), compresslevel=6, mtime=0)
+                if len(data) < entry.size * 0.9:
+                    sidecar = path.with_name(path.name + ".gz")
+                    if not sidecar.exists():
+                        compressed = tarfile.TarInfo(str(arcname) + ".gz")
+                        compressed.mode = 0o644
+                        compressed.size = len(data)
+                        archive.addfile(compressed, io.BytesIO(data))
         else:
             raise ValueError(f"release contains an unsupported file type at {arcname}")
 
@@ -237,7 +249,7 @@ def write_release(release: Path, source: Path, build: Build, prepared: Path | No
             distribution = directory / build.get("output", "dist")
             if not (distribution / "index.html").is_file():
                 raise ValueError("static build is missing index.html")
-            add_directory(archive, distribution)
+            add_directory(archive, distribution, precompress=True)
         elif build["type"] == "next":
             standalone = directory / ".next/standalone"
             app_path = PurePosixPath(build["directory"])

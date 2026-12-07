@@ -32,7 +32,7 @@ ARSVINE PLATFORM contains Console, Auth, Content, Operations and their shared ru
    service-specific behavior into a generic package.
 5. `@arsvine/env` owns dotenv loading and primitive environment normalization;
    service policy stays in the consuming service.
-6. Realm reads published content from Content. Ripple gets its published playlist through the same-environment gateway route. Protected reads require approved scoped machine access and the current access group.
+6. Realm reads articles and short posts from Content. Realm and Ripple consume shared public files and catalogs from the CDN. Protected content reads require approved scoped machine access and the current access group.
 7. `ops/src/arsvine_ops/web` owns site deployment, routing, and service isolation. Keep its
    registration and release contract aligned with `ops/src/arsvine_ops/build` and `site.yaml`.
 8. Read the version-matched Next.js docs in the application's

@@ -10,8 +10,8 @@ Platform 集中维护 Console、Auth、Content、Operations 和共享运行时�
 | --------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
 | `apps/console/` | `console.arsvine.com` 的 UI、Host-only session 和 BFF              | [`apps/console/README.md`](./apps/console/README.md) |
 | `apps/auth/`    | `auth.arsvine.com` 的 Better Auth、OAuth/OIDC、JWKS、Passkey、TOTP | [`apps/auth/README.md`](./apps/auth/README.md)       |
-| `apps/content/` | 工作稿、发布稿、曲库、附件与公开内容读取                           | [`apps/content/README.md`](./apps/content/README.md) |
-| `ops/`          | 应用登记、部署、入口与观测配置                                     | [`ops/WEB.md`](./ops/WEB.md)                         |
+| `apps/content/` | 工作稿、发布稿、素材、附件与公开内容读取                           | [`apps/content/README.md`](./apps/content/README.md) |
+| `ops/`          | 应用登记、部署、入口与故障诊断                                     | [`ops/WEB.md`](./ops/WEB.md)                         |
 
 ## 共享包
 

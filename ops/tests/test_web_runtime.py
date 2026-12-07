@@ -20,8 +20,8 @@ from unittest.mock import patch
 
 from arsvine_ops.web.artifacts import approved_run, extract_tree, unpack
 from arsvine_ops.web.controller import ApiServer, Controller, PeerScope, active_id
+from arsvine_ops.web.diagnostics import ingress
 from arsvine_ops.web.edge import CloudflareError, plan, publish
-from arsvine_ops.web.observation import ingress
 from arsvine_ops.web.registry import caddyfile, load_registry
 from arsvine_ops.web.security import (
     CACHE_PHASE,
@@ -60,7 +60,7 @@ def dependency_sites():
         dict(
             SITE,
             id="realm",
-            media="realm",
+            capabilities=["private-catalog", "public-media"],
             dependencies=["auth", "content"],
             production={"hostname": "realm.example.com", "port": 12000},
             preview={
@@ -211,8 +211,6 @@ class RuntimeTest(unittest.TestCase):
         from arsvine_ops.web.host import (
             CONTROLLER,
             GATEWAY,
-            GRAFANA,
-            METRICS,
             firewall,
             origin_environment,
         )
@@ -229,11 +227,9 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(values["CONTENT_ORIGIN"], "https://content-preview.example.com")
         self.assertEqual(values["AUTH_INTERNAL_ORIGIN"], "http://127.0.0.1:12003")
         self.assertEqual(values["AUTH_ORIGIN"], "https://auth-preview.example.com")
-        accounts = (
-            [CONTROLLER, GATEWAY]
-            + [site.user(environment) for site in sites.values() for environment in site.targets]
-            + [METRICS, GRAFANA]
-        )
+        accounts = [CONTROLLER, GATEWAY] + [
+            site.user(environment) for site in sites.values() for environment in site.targets
+        ]
         uids = {account: index for index, account in enumerate(accounts, start=1000)}
         rules = firewall(sites, uids.__getitem__, origin_only=True)
         permission = (
@@ -409,7 +405,7 @@ class RuntimeTest(unittest.TestCase):
             dict(
                 SITE,
                 id="ripple",
-                media="ripple",
+                capabilities=["public-media"],
                 runtime="static",
                 production={"hostname": "ripple.example.com"},
                 preview={"hostname": "ripple-preview.example.com", "accessAudience": AUDIENCE},
@@ -546,7 +542,10 @@ class RuntimeTest(unittest.TestCase):
             ]
         }
         desired = policy(sites, edge, "host-post")
-        cache, rate, scanner = desired["zones"][0]["rules"]
+        public, cache, rate, scanner = desired["zones"][0]["rules"]
+        self.assertTrue(public["rule"]["action_parameters"]["cache"])
+        self.assertIn('"/_next/static/"', public["rule"]["expression"])
+        self.assertNotIn('"preview.example.com"', public["rule"]["expression"])
         self.assertEqual(cache["phase"], CACHE_PHASE)
         self.assertEqual(rate["phase"], RATE_PHASE)
         self.assertEqual(scanner["phase"], WAF_PHASE)
@@ -560,7 +559,7 @@ class RuntimeTest(unittest.TestCase):
         self.assertIn('http.request.method eq "POST"', rate["rule"]["expression"])
         self.assertNotIn(
             "http.host",
-            policy(sites, edge, "path")["zones"][0]["rules"][1]["rule"]["expression"],
+            policy(sites, edge, "path")["zones"][0]["rules"][2]["rule"]["expression"],
         )
         calls = []
 
@@ -587,9 +586,9 @@ class RuntimeTest(unittest.TestCase):
 
         sync(Client(), desired)
         writes = [entry for entry in calls if entry[1] != "GET"]
-        self.assertEqual([method for _, method, _ in writes], ["PATCH", "POST", "POST"])
-        self.assertTrue(writes[0][0].endswith("/rules/" + "4" * 32))
-        self.assertEqual(writes[0][2]["position"], {"after": ""})
+        self.assertEqual([method for _, method, _ in writes], ["POST", "PATCH", "POST", "POST"])
+        self.assertTrue(writes[1][0].endswith("/rules/" + "4" * 32))
+        self.assertEqual(writes[1][2]["position"], {"after": ""})
         self.assertNotIn("other-team-rule", str(writes))
         calls.clear()
         denied = Client()
@@ -768,8 +767,6 @@ class RuntimeTest(unittest.TestCase):
         from arsvine_ops.web.host import (
             CONTROLLER,
             GATEWAY,
-            GRAFANA,
-            METRICS,
             TUNNEL,
             firewall,
             shared_units,
@@ -779,21 +776,18 @@ class RuntimeTest(unittest.TestCase):
             CONTROLLER: 110,
             GATEWAY: 111,
             TUNNEL: 112,
-            METRICS: 115,
-            GRAFANA: 116,
             self.site.user("production"): 113,
         }
         # Production and preview get separate accounts, including a distinct suffix.
         identities[self.site.user("preview")] = 114
         self.assertNotEqual(self.site.user("production"), self.site.user("preview"))
         policy = firewall(self.sites, identities.__getitem__)
-        self.assertIn("dport 19190 meta skuid != { 0, 110, 116 } reject", policy)
-        self.assertIn("dport { 19191, 19192, 20241 } meta skuid != { 0, 115 } reject", policy)
+        self.assertIn("tcp dport 20241 meta skuid != 0 reject", policy)
         self.assertIn("tcp dport 8080 meta skuid != { 0, 110, 112 } reject", policy)
         self.assertIn("tcp dport { 12000, 12001 } meta skuid != { 0, 110, 111 } reject", policy)
         self.assertIn("meta skuid { 113, 114 } fib daddr type local reject", policy)
         self.assertIn(
-            'iifname != "lo" tcp dport { 8080, 12000, 12001, 19190, 19191, 19192, 19193, 20241 } drop',
+            'iifname != "lo" tcp dport { 8080, 12000, 12001, 20241 } drop',
             policy,
         )
         socket_unit = shared_units()["arsvine-web-controller.socket"]
@@ -919,9 +913,9 @@ class RuntimeTest(unittest.TestCase):
                 with client.getresponse() as response:
                     self.assertEqual(response.status, 404)
                     json.load(response)
-                client.request("GET", "/v1/observation?project=app")
+                client.request("GET", "/v1/diagnostics?project=app")
                 with client.getresponse() as response:
-                    environments = json.load(response)["observation"]["environments"]
+                    environments = json.load(response)["diagnostics"]["environments"]
                     self.assertEqual([value["environment"] for value in environments], ["preview"])
                 client.request(
                     "POST",
@@ -997,8 +991,6 @@ class RuntimeTest(unittest.TestCase):
         from arsvine_ops.web.host import (
             CONTROLLER,
             GATEWAY,
-            GRAFANA,
-            METRICS,
             firewall,
             shared_units,
         )
@@ -1008,7 +1000,7 @@ class RuntimeTest(unittest.TestCase):
         controller = units["arsvine-web-controller.service"]
         self.assertIn("serve --origin-only", controller)
         self.assertNotIn("LoadCredential", controller)
-        identities = {CONTROLLER: 100, GATEWAY: 101, METRICS: 102, GRAFANA: 103}
+        identities = {CONTROLLER: 100, GATEWAY: 101}
         policy = firewall({}, identities.__getitem__, origin_only=True)
         self.assertIn("tcp dport 8080 meta skuid != { 0, 100 } reject", policy)
 

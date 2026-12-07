@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@arsvine/authz": "workspace:*",
-    "@arsvine/contracts": "workspace:*",
     "@arsvine/core-db": "workspace:*",
     "@arsvine/env": "workspace:*",
     "@arsvine/observability": "workspace:*",

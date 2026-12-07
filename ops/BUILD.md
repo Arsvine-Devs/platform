@@ -28,3 +28,5 @@ pnpm dev
 `web.yml` 在登记的发布分支生成生产制品。预览从同仓库分支手动运行，选择 `preview`。生成的 `manifest.json` 固定提交、环境、运行方式、申明权限及 `release.tar` 的 SHA-256。Node 制品从根目录的 `entry.mjs` 启动，静态制品从根目录的 `index.html` 提供页面。
 
 `web-build package` 在制品目录旁组装候选，只在归档和清单写完后发布目录。同一份制品可安全重跑。为不同的构建选择新的 `--output` 目录。
+
+静态应用的可压缩文本在构建时生成 Gzip 副本，Caddy 按请求的 `Accept-Encoding` 选择响应。带构建哈希的资源使用长期缓存，HTML 保留条件请求。字体、图片和音频等已压缩文件直接按原始格式送出。

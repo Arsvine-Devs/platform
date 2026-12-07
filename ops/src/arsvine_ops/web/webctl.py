@@ -16,6 +16,7 @@ from pathlib import Path
 from .artifacts import GitHub, runtime_archive
 from .controller import Controller, active_id, serve, status_code
 from .edge import Cloudflare, plan, publish
+from .media import publish_catalog
 from .registry import (
     CONFIG,
     ORIGIN_ONLY,
@@ -84,6 +85,10 @@ def configure_edge(sites, *, asset_hostname=None, preview=None):
                 if status_code(alias, ORIGIN_PORT, "/", tls=True) != 308:
                     raise ValueError(f"Origin redirect health failed for {alias}")
                 active.add(alias)
+    if asset_hostname and asset_hostname in planned:
+        if status_code(asset_hostname, ORIGIN_PORT, "/health/ready", tls=True) != 200:
+            raise ValueError(f"Origin health failed for {asset_hostname}")
+        active.add(asset_hostname)
     if not active:
         raise ValueError("Deploy a healthy release before enabling the Tunnel routes")
     config = desired["configuration"]["config"]
@@ -160,7 +165,7 @@ def bootstrap_archive(sites, args):
 
 
 def doctor(sites):
-    from .observation import service_metrics
+    from .diagnostics import service_metrics
 
     versions = {}
     for tool, command in (
@@ -255,10 +260,9 @@ def main(argv=None):
         security.add_argument("--rate-limit", choices=("off", "path", "host-post"), default="off")
     installer = commands.add_parser("install")
     installer.add_argument("--origin-only", action="store_true")
-    observation_installer = commands.add_parser("install-observation")
-    observation_installer.add_argument(
-        "--collectors-only", action="store_true", help="Enable Prometheus and Node Exporter"
-    )
+    media = commands.add_parser("publish-media-catalog")
+    media.add_argument("name")
+    media.add_argument("source", type=Path)
     commands.add_parser("apply-firewall")
     daemon = commands.add_parser("serve")
     daemon.add_argument("--origin-only", action="store_true")
@@ -309,6 +313,17 @@ def main(argv=None):
             print(caddyfile(sites, asset_hostname=registry.asset_hostname), end="")
         elif args.command == "doctor":
             doctor(sites)
+        elif args.command == "publish-media-catalog":
+            root_required()
+            if args.registry != CONFIG / "sites.json" or not registry.asset_hostname:
+                raise ValueError("A public CDN must be registered on this Web host")
+            count = publish_catalog(
+                args.source,
+                STATE / "media" / "production" / "public",
+                f"https://{registry.asset_hostname}",
+                args.name,
+            )
+            print(f"Published /media/shared/{args.name}.json with {count} unique objects")
         elif args.command == "edge-plan":
             desired = plan(
                 sites,
@@ -339,13 +354,6 @@ def main(argv=None):
             if args.registry != CONFIG / "sites.json":
                 raise ValueError("Install using the root-owned host registry path")
             install(sites, asset_hostname=registry.asset_hostname, origin_only=args.origin_only)
-        elif args.command == "install-observation":
-            from .host import install_observation
-
-            root_required()
-            if args.registry != CONFIG / "sites.json":
-                raise ValueError("Install observation using the root-owned host registry path")
-            install_observation(sites, collectors_only=args.collectors_only)
         elif args.command == "bootstrap-archive":
             if args.registry != CONFIG / "sites.json":
                 raise ValueError("Bootstrap using the root-owned host registry path")

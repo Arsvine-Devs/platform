@@ -169,7 +169,6 @@ def test_realm_seed_exposes_only_a_complete_private_catalog(
     version = json.loads((private / "current.json").read_text())["version"]
     catalog = private / "versions" / version
     assert {item.name for item in catalog.iterdir()} == {
-        "audio.json",
         "collections.json",
         "home.json",
         "links.json",

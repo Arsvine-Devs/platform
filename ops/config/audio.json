@@ -1,0 +1,76 @@
+{
+  "tracks": [
+    {
+      "id": "dont-be-so-serious",
+      "title": "Don't Be So Serious",
+      "artist": "Low Roar",
+      "url": { "asset": "content/6148ea8f-a6dd-5dcb-954c-bc500140436a.m4a" },
+      "artworkUrl": {
+        "asset": "content/e91b6618-701a-57f8-a373-507101c90599.jpg"
+      }
+    },
+    {
+      "id": "jane-doe",
+      "title": "Jane Doe",
+      "artist": "米津玄師、宇多田ヒカル",
+      "url": { "asset": "content/3d62fd17-3fc9-565d-9d8a-daef79ec3995.m4a" },
+      "artworkUrl": {
+        "asset": "content/d28a915f-9cf5-588b-ad23-bc6889065861.jpg"
+      }
+    },
+    {
+      "id": "never-feat-evil-neuro",
+      "title": "NEVER (feat. Evil Neuro)",
+      "artist": "Neuro-sama",
+      "url": { "asset": "content/df0f35e5-b3d5-5ccf-afb2-e6fa28e6d181.m4a" },
+      "artworkUrl": {
+        "asset": "content/9c677dea-c482-523b-a858-cac6dfe16e2d.jpg"
+      }
+    },
+    {
+      "id": "somniomancer-null-set",
+      "title": "Somniomancer (Null Set)",
+      "artist": "Monster Siren Records, Crywolf",
+      "url": { "asset": "content/6e5c385f-968c-5fa9-93bc-1d8f21c64adb.m4a" },
+      "artworkUrl": {
+        "asset": "content/5d34b125-c54d-5af6-b19d-4b9b2db5a494.jpg"
+      }
+    },
+    {
+      "id": "vermilion",
+      "title": "Vermilion",
+      "artist": "Metal Scar Records",
+      "url": { "asset": "content/a433e9a6-7427-5e81-b999-e4a9c3b4230d.m4a" },
+      "artworkUrl": {
+        "asset": "content/b4d7eefa-7e0e-5e28-9f15-132968e2b9c5.jpg"
+      }
+    },
+    {
+      "id": "adelphoclast",
+      "title": "ADELPHOCLAST",
+      "artist": "铁痕电台-MSR / Crywolf / YMIR",
+      "url": { "asset": "content/3584c1d9-18f2-5632-8116-af7f98845d7f.m4a" },
+      "artworkUrl": {
+        "asset": "content/b4d7eefa-7e0e-5e28-9f15-132968e2b9c5.jpg"
+      }
+    },
+    {
+      "id": "gymnopedie",
+      "title": "Gymnopedie No. 1",
+      "artist": "Kevin MacLeod",
+      "url": { "asset": "content/4d29e9cf-5cf5-5528-8181-9a83fda57548.mp3" },
+      "artworkUrl": {
+        "asset": "content/678c596f-86c4-5594-a5a0-ec70c57160ae.webp"
+      }
+    },
+    {
+      "id": "wallpaper",
+      "title": "Wallpaper",
+      "artist": "Kevin MacLeod",
+      "url": { "asset": "content/46613d73-263a-5db2-b358-d1584dcc9bc4.mp3" },
+      "artworkUrl": {
+        "asset": "content/ef726363-b10a-5923-b537-afacbe4f422b.jpg"
+      }
+    }
+  ]
+}

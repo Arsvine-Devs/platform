@@ -6,7 +6,6 @@ import {
   readdir,
   rm,
   stat,
-  unlink,
   writeFile,
 } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -391,7 +390,7 @@ describe.skipIf(!databaseUrl)("Content with PostgreSQL", () => {
 
     const assetPath = "/v1/admin/assets/" + id;
     const destination = join(root, "public", id + ".png");
-    const existing = Buffer.from("unexpected file");
+    const existing = Buffer.alloc(png.length);
     await writeFile(destination, existing);
     const publishAsset = {
       method: "POST" as const,
@@ -405,7 +404,7 @@ describe.skipIf(!databaseUrl)("Content with PostgreSQL", () => {
         .asset.visibility,
     ).toBe("publishing");
 
-    await unlink(destination);
+    await writeFile(destination, png);
     expect((await app.inject(publishAsset)).statusCode).toBe(200);
     expect(await readFile(destination)).toEqual(png);
     expect(
@@ -498,79 +497,6 @@ describe.skipIf(!databaseUrl)("Content with PostgreSQL", () => {
       for (const { upload } of pending) upload.destroy();
       await Promise.allSettled(pending.map(({ result }) => result));
     }
-  });
-
-  it("publishes Ripple tracks only after the audio is public", async () => {
-    const playlist = "/v1/admin/music/ripple";
-    const publicPlaylist = "/v1/music/ripple";
-    expect((await app.inject(publicPlaylist)).json()).toEqual({ tracks: [] });
-    const audio = Buffer.alloc(64);
-    audio.write("fLaC");
-    const uploaded = await app.inject({
-      method: "POST",
-      url: "/v1/admin/assets",
-      payload: audio,
-      headers: { ...mutation(), "content-type": "audio/flac" },
-    });
-    expect(uploaded.statusCode, uploaded.body).toBe(201);
-    const audioAssetId = uploaded.json().asset.id;
-    const edited = await app.inject({
-      method: "PATCH",
-      url: playlist,
-      headers: mutation("editor", '"1"'),
-      payload: {
-        tracks: [
-          { id: "first", title: "Song", artist: "Artist", audioAssetId },
-        ],
-      },
-    });
-    expect(edited.statusCode, edited.body).toBe(200);
-    expect(edited.headers.etag).toBe('"2"');
-    expect(edited.json().collection.publishedRevision).toBeNull();
-    const publish = () =>
-      app.inject({
-        method: "POST",
-        url: playlist + "/publish",
-        headers: mutation("owner", '"2"'),
-      });
-    expect((await publish()).statusCode).toBe(422);
-    const assetPath = "/v1/admin/assets/" + audioAssetId;
-    const publicAudio = await app.inject({
-      method: "POST",
-      url: assetPath + "/publish",
-      headers: mutation("owner", '"1"'),
-    });
-    expect(publicAudio.statusCode, publicAudio.body).toBe(200);
-    expect((await publish()).statusCode).toBe(200);
-    expect((await app.inject(publicPlaylist)).json()).toEqual({
-      tracks: [
-        {
-          id: "first",
-          title: "Song",
-          artist: "Artist",
-          url: `https://media.test/media/content/${audioAssetId}.flac`,
-        },
-      ],
-    });
-    expect(
-      (
-        await app.inject({
-          method: "POST",
-          url: assetPath + "/unpublish",
-          headers: mutation("owner", '"2"'),
-        })
-      ).statusCode,
-    ).toBe(409);
-    expect(
-      (
-        await app.inject({
-          method: "POST",
-          url: playlist + "/unpublish",
-          headers: mutation("owner", '"3"'),
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect((await app.inject(publicPlaylist)).json()).toEqual({ tracks: [] });
   });
 
   it("publishes short posts in the local calendar month and removes them on hide", async () => {

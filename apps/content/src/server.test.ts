@@ -17,7 +17,7 @@ function fixture() {
     ready: vi.fn(async () => {}),
     posts: vi.fn(async () => [protectedPost]),
     post: vi.fn(async () => protectedPost),
-    variant: vi.fn(async () => null),
+    variant: vi.fn(async (): Promise<"protected" | null> => null),
     tweetMonths: vi.fn(async () => []),
     tweets: vi.fn(async () => []),
   };
@@ -52,6 +52,7 @@ describe("published Content server", () => {
 
   it("keeps anonymous variants separate from the authenticated reader", async () => {
     const content = fixture();
+    content.variant.mockResolvedValueOnce("protected");
     const app = buildContentServer(content);
 
     const publicRequest = await app.inject(
@@ -66,6 +67,7 @@ describe("published Content server", () => {
       "zh-CN",
       "public",
     );
+    expect(content.post).not.toHaveBeenCalled();
 
     const protectedRequest = await app.inject(
       "/v1/internal/posts/protected/variants/zh-CN",

@@ -54,12 +54,6 @@ export function internalServiceUrl(service, publicUrl = origins[service]) {
 /** Stable public origins used by every Arsvine site. */
 export const serviceOrigins = origins;
 
-/** Media namespaces used for public assets and private catalogs. */
-export const catalogNamespaces = Object.freeze({
-  realmAssets: "realm",
-  ripple: "ripple",
-});
-
 const authOrigin = origins.auth;
 const authPaths = Object.freeze({
   authorization: `${authOrigin}/api/auth/oauth2/authorize`,
@@ -82,7 +76,10 @@ export const siteConfig = Object.freeze({
     origin: origins.ripple,
     healthLivePath: "/health/live",
     healthReadyPath: "/health/ready",
-    musicApiPath: "/api/music",
+  }),
+  media: Object.freeze({
+    origin: "https://cdn.arsvine.com",
+    audioCatalogPath: "/media/shared/audio.json",
   }),
   console: Object.freeze({
     origin: consoleOrigin,

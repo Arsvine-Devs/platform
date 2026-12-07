@@ -32,9 +32,3 @@ export {
   stageAssetUpload,
 } from "./assets.js";
 export { publishedContent } from "./published.js";
-export {
-  changeRippleMusicPublication,
-  getRippleMusicDraft,
-  listPublicRippleMusic,
-  updateRippleMusic,
-} from "./music.js";

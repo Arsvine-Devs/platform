@@ -55,7 +55,7 @@ corepack pnpm build
 
 ## 测试边界
 
-- `apps/content/src/content.integration.test.ts` 检查稿件并发、发布事务、资产权限和曲库发布。
+- `apps/content/src/content.integration.test.ts` 检查稿件并发、发布事务和素材权限。
 - `apps/content/src/server.test.ts` 保护 release 读取、公开清理和受保护读取边界。
 - `apps/console/**/*.test.*` 保护 BFF、OIDC、限流、预览和当前 UI helper。
 - `apps/auth` 当前依赖 typecheck/build 与运行时服务验证；增加测试前应先证明测试隔离能保护真实 Auth 契约。
